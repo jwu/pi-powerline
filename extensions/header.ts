@@ -6,7 +6,8 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -398,11 +399,6 @@ interface PackageSource {
   scope: 'project' | 'user';
 }
 
-interface ExtensionSource {
-  source: string;
-  baseDir: string;
-}
-
 function readPackageSources(cwd: string, home = getHomeDir()): PackageSource[] {
   const globalPkgs = readSettingsArray(join(home, '.pi', 'agent', 'settings.json'), 'packages');
   const projectPkgs = readSettingsArray(join(cwd, '.pi', 'settings.json'), 'packages');
@@ -478,22 +474,51 @@ function getPackages(cwd: string, home = getHomeDir()): string[] {
 
 // ── getExtensionItems: scan configured and auto-discovered extension paths ──
 
-function readExtensionSources(cwd: string, home = getHomeDir()): ExtensionSource[] {
-  const projectBaseDir = join(cwd, '.pi');
-  const globalBaseDir = join(home, '.pi', 'agent');
-  const projectExts = readSettingsArray(join(projectBaseDir, 'settings.json'), 'extensions');
-  const globalExts = readSettingsArray(join(globalBaseDir, 'settings.json'), 'extensions');
-
-  return [
-    ...projectExts.map((source) => ({ source, baseDir: projectBaseDir })),
-    ...globalExts.map((source) => ({ source, baseDir: globalBaseDir })),
-  ];
+function normalizeExtensionPath(path: string, home: string): string {
+  if (path === '~') return home;
+  if (path.startsWith('~/') || path.startsWith(`~${sep}`)) return join(home, path.slice(2));
+  if (path.startsWith('file://')) {
+    try {
+      return fileURLToPath(path);
+    } catch {
+      return path;
+    }
+  }
+  return path;
 }
 
-function resolveSettingsSource(source: string, baseDir: string, home = getHomeDir()): string {
-  return source.startsWith('~')
-    ? join(home, source.slice(source.startsWith('~/') ? 2 : 1))
-    : resolve(baseDir, source);
+function readExtensionScope(baseDir: string, home: string) {
+  const sources: string[] = [];
+  const includes: string[] = [];
+  const excludes: string[] = [];
+  const forceInclude = new Set<string>();
+  const forceExclude = new Set<string>();
+  for (const entry of readSettingsArray(join(baseDir, 'settings.json'), 'extensions')) {
+    if (entry.startsWith('+') || entry.startsWith('-')) {
+      const target = entry.slice(1).replace(/^\.[/\\]/, '');
+      const paths = entry.startsWith('+') ? forceInclude : forceExclude;
+      paths.add(normalizeExtensionPath(target, home).split(sep).join('/'));
+    } else if (entry.startsWith('!')) {
+      excludes.push(normalizeExtensionPath(entry.slice(1), home).split(sep).join('/'));
+    } else if (entry.includes('*') || entry.includes('?')) {
+      includes.push(normalizeExtensionPath(entry, home).split(sep).join('/'));
+    } else if (entry.trim()) {
+      sources.push(resolve(baseDir, normalizeExtensionPath(entry.trim(), home)));
+    }
+  }
+
+  function enabled(file: string, auto: boolean) {
+    const rel = relative(baseDir, file).split(sep).join('/');
+    const absolute = file.split(sep).join('/');
+    if (forceExclude.has(rel) || forceExclude.has(absolute)) return false;
+    if (forceInclude.has(rel) || forceInclude.has(absolute)) return true;
+    const matches = (pattern: string) =>
+      [rel, basename(file), absolute].some((path) => posix.matchesGlob(path, pattern));
+    // Plain globs restrict configured sources only. Overrides also apply to discovery.
+    return (auto || !includes.length || includes.some(matches)) && !excludes.some(matches);
+  }
+
+  return { sources, autoDir: join(baseDir, 'extensions'), enabled };
 }
 
 const EXTENSION_INDEX_FILES = ['index.ts', 'index.js'];
@@ -531,24 +556,23 @@ function listExtensionFiles(path: string): string[] {
 }
 
 function getExtensionItems(cwd: string, home = getHomeDir()): string[] {
-  const sources = [
-    ...readExtensionSources(cwd, home).map(({ source, baseDir }) =>
-      resolveSettingsSource(source, baseDir, home),
-    ),
-    join(cwd, '.pi', 'extensions'),
-    join(home, '.pi', 'agent', 'extensions'),
-  ];
+  const scopes = [join(cwd, '.pi'), join(home, '.pi', 'agent')].map((baseDir) =>
+    readExtensionScope(baseDir, home),
+  );
   const seen = new Set<string>();
-
-  return sources
-    .flatMap(listExtensionFiles)
-    .filter((filePath) => {
-      const key = resolve(filePath);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .map((filePath) => formatDisplayPath(cwd, filePath));
+  const items: string[] = [];
+  // Pi resolves configured entries before discovery. The first source owns even disabled files.
+  for (const auto of [false, true]) {
+    for (const scope of scopes) {
+      const sources = auto ? [scope.autoDir] : scope.sources;
+      for (const file of sources.flatMap(listExtensionFiles)) {
+        if (seen.has(file)) continue;
+        seen.add(file);
+        if (scope.enabled(file, auto)) items.push(formatDisplayPath(cwd, file));
+      }
+    }
+  }
+  return items;
 }
 
 function shouldShowHeaderInfo(ctx: ExtensionContext, reason: SessionStartEvent['reason']): boolean {

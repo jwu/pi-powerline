@@ -704,6 +704,87 @@ test('header extensions section lists global auto-discovered extensions', () => 
   }
 });
 
+function withExtensionSettings(run: (cwd: string, agent: string) => void) {
+  const home = mkdtempSync(join(tmpdir(), 'pi-powerline-header-home-'));
+  const cwd = join(home, 'project');
+  const agent = join(home, '.pi', 'agent');
+  const prevHome = process.env.HOME;
+  try {
+    process.env.HOME = home;
+    mkdirSync(join(agent, 'extensions'), { recursive: true });
+    enableHeaderInfo(cwd);
+    run(cwd, agent);
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test('header removes exact home exclusions from the auto-discovered list and count', () => {
+  withExtensionSettings((cwd, agent) => {
+    const disabled = ['status.ts', 'prefill.ts', 'spinner.ts'];
+    for (const name of ['active.ts', ...disabled]) {
+      writeFileSync(join(agent, 'extensions', name), '');
+    }
+    writeFileSync(
+      join(agent, 'settings.json'),
+      JSON.stringify({
+        extensions: disabled.map((name) => `-~/.pi/agent/extensions/${name}`),
+      }),
+    );
+
+    const lines = renderHeader('startup', 140, { cwd }).map(stripAnsi);
+    assert.deepEqual(
+      lines.filter((l) => l.includes('extensions/')).map((l) => l.trim()),
+      ['• ~/.pi/agent/extensions/active.ts'],
+    );
+    assert.ok(lines.some((l) => /extensions: 1\b/.test(l)));
+  });
+});
+
+test('header applies scoped globs, exact overrides and first-source precedence', () => {
+  withExtensionSettings((cwd, agent) => {
+    const auto = join(cwd, '.pi', 'extensions');
+    const custom = join(cwd, '.pi', 'custom');
+    mkdirSync(auto);
+    mkdirSync(custom);
+    for (const name of ['keep.js', 'skip.ts', 'restore.ts', 'both.ts']) {
+      writeFileSync(join(auto, name), '');
+    }
+    for (const name of ['enabled.ts', 'other.js', 'disabled.ts']) {
+      writeFileSync(join(custom, name), '');
+    }
+    writeFileSync(join(agent, 'extensions', 'skip.ts'), '');
+    writeFileSync(join(agent, 'settings.json'), JSON.stringify({ extensions: [custom] }));
+    writeHeaderSettings(cwd, {
+      'header-info': true,
+      quietStartup: true,
+      extensions: [
+        './custom',
+        'custom/*.ts',
+        '!extensions/*.ts',
+        '+./extensions/restore.ts',
+        '-extensions/both.ts',
+        '+extensions/both.ts',
+        `-${join(custom, 'disabled.ts')}`,
+      ],
+    });
+
+    const lines = renderHeader('startup', 140, { cwd }).map(stripAnsi);
+    assert.deepEqual(
+      lines.filter((l) => /\.(js|ts)$/.test(l)).map((l) => l.trim()),
+      [
+        '• .pi/custom/enabled.ts',
+        '• .pi/extensions/keep.js',
+        '• .pi/extensions/restore.ts',
+        '• ~/.pi/agent/extensions/skip.ts',
+      ],
+    );
+    assert.ok(lines.some((l) => /extensions: 4\b/.test(l)));
+  });
+});
+
 test('header extensions section dedupes duplicate project and global sources', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'pi-powerline-header-'));
   const fakeHome = mkdtempSync(join(tmpdir(), 'pi-powerline-header-home-'));
