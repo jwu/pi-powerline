@@ -1,3 +1,10 @@
+## [0.11.4](https://github.com/jwu/pi-powerline/compare/v0.11.3...v0.11.4) (2026-12-14)
+
+
+### Bug Fixes
+
+* **header:** 按扩展过滤规则显示欢迎页列表和数量 ([4afd846](https://github.com/jwu/pi-powerline/commit/4afd846d6c57a175ae4a208243bda33cddcbdeb1))
+
 ## [0.11.3](https://github.com/jwu/pi-powerline/compare/v0.11.2...v0.11.3) (2026-11-21)
 
 
