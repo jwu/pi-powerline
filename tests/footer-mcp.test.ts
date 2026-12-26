@@ -63,7 +63,7 @@ function renderFooter({
     cwd,
     model: { provider: 'test', reasoning: true, contextWindow: 200000 },
     modelRegistry: { isUsingOAuth: () => false, getProvider: () => undefined },
-    sessionManager: { getEntries: () => [] },
+    sessionManager: { getEntries: () => [], getSessionId: () => 'test', getLeafId: () => null },
     getContextUsage: () => null,
     ui: {
       setFooter(next: any) {

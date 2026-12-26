@@ -120,14 +120,82 @@ function isSessionAssistantMessage(value: unknown): value is AssistantMessage {
   );
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// live state (updated by events)
-// ═══════════════════════════════════════════════════════════════════════════
+interface FooterUsageState {
+  live?: SessionAssistantUsage;
+  revision: number;
+}
 
+function collectUsage(ctx: ExtensionContext) {
+  const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  let latest: SessionAssistantUsage | undefined;
+  for (const entry of ctx.sessionManager.getEntries()) {
+    let usage: SessionAssistantUsage | undefined;
+    if (entry.type === 'message') {
+      if (entry.message.role === 'assistant') {
+        usage = entry.message.usage;
+        latest = usage;
+      } else if (entry.message.role === 'toolResult') {
+        usage = entry.message.usage;
+      }
+    } else if (
+      entry.type === 'usage' ||
+      entry.type === 'compaction' ||
+      entry.type === 'branch_summary'
+    ) {
+      usage = entry.usage;
+    }
+    if (!usage) continue;
+    totals.input += usage.input;
+    totals.output += usage.output;
+    totals.cacheRead += usage.cacheRead;
+    totals.cacheWrite += usage.cacheWrite;
+    totals.cost += usage.cost.total;
+  }
+  return { totals, latest, context: ctx.getContextUsage() };
+}
+
+function createUsageReader(ctx: ExtensionContext, state: FooterUsageState) {
+  let cached:
+    | {
+        manager: ExtensionContext['sessionManager'];
+        sessionId: string;
+        leafId: string | null;
+        count?: number;
+        model: ExtensionContext['model'];
+        revision: number;
+        stats: ReturnType<typeof collectUsage>;
+      }
+    | undefined;
+
+  return () => {
+    // ReadonlySessionManager omits getEntryCount even when the runtime provides it.
+    const manager: ExtensionContext['sessionManager'] & { getEntryCount?(): number } =
+      ctx.sessionManager;
+    const sessionId = manager.getSessionId();
+    const leafId = manager.getLeafId();
+    const count = manager.getEntryCount?.();
+    const model = ctx.model;
+    const revision = state.revision;
+    if (
+      cached &&
+      cached.manager === manager &&
+      cached.sessionId === sessionId &&
+      cached.leafId === leafId &&
+      cached.count === count &&
+      cached.model === model &&
+      cached.revision === revision
+    ) {
+      return cached.stats;
+    }
+    const stats = collectUsage(ctx);
+    cached = { manager, sessionId, leafId, count, model, revision, stats };
+    return stats;
+  };
+}
+
+// Live display settings updated by events.
 let liveThinkLevel = 'off';
 let liveTui: any = null;
-let isStreaming = false;
-let liveAssistantUsage: SessionAssistantUsage | null = null;
 let autoCompactEnabled = true;
 let showFooterMcp = true;
 
@@ -284,7 +352,12 @@ export function watchToolCount(
 }
 
 /** Build the footer factory; exported for tests. */
-export function createFooterRenderer(ctx: ExtensionContext, pi: ExtensionAPI) {
+export function createFooterRenderer(
+  ctx: ExtensionContext,
+  pi: ExtensionAPI,
+  usage: FooterUsageState = { revision: 0 },
+) {
+  const readUsage = createUsageReader(ctx, usage);
   // Servers connect in the background, and render() runs several times a second.
   let builtinMcp: { at: number; value: string | undefined } | null = null;
 
@@ -314,48 +387,23 @@ export function createFooterRenderer(ctx: ExtensionContext, pi: ExtensionAPI) {
       },
       invalidate() {},
       render(width: number): string[] {
-        // ── cumulative token stats from persisted entries + live streaming ──
-        let totalInput = 0,
-          totalOutput = 0,
-          totalCacheRead = 0,
-          totalCacheWrite = 0,
-          totalCost = 0;
-        let lastPersistedAssistant: AssistantMessage | undefined;
-        for (const e of ctx.sessionManager.getEntries()) {
-          if (e.type === 'message' && e.message.role === 'assistant') {
-            const m = e.message as AssistantMessage;
-            if (m.stopReason === 'error' || m.stopReason === 'aborted') continue;
-            totalInput += m.usage.input;
-            totalOutput += m.usage.output;
-            totalCacheRead += m.usage.cacheRead;
-            totalCacheWrite += m.usage.cacheWrite;
-            totalCost += m.usage.cost.total;
-            if (getUsageTokenTotal(m.usage) > 0) {
-              lastPersistedAssistant = m;
-            }
-          }
-        }
+        const { totals, latest, context } = readUsage();
+        // Streaming updates replace the previous partial usage and never mutate cached totals.
+        const live = usage.live;
+        const latestUsage = live ?? latest;
+        const totalInput = totals.input + (live?.input ?? 0);
+        const totalOutput = totals.output + (live?.output ?? 0);
+        const totalCacheRead = totals.cacheRead + (live?.cacheRead ?? 0);
+        const totalCacheWrite = totals.cacheWrite + (live?.cacheWrite ?? 0);
+        const totalCost = totals.cost + (live?.cost.total ?? 0);
 
-        // fuse live streaming usage (not yet persisted) on top of persisted totals
-        const latestUsage = isStreaming
-          ? (liveAssistantUsage ?? lastPersistedAssistant?.usage)
-          : lastPersistedAssistant?.usage;
-        if (isStreaming && liveAssistantUsage) {
-          totalInput += liveAssistantUsage.input;
-          totalOutput += liveAssistantUsage.output;
-          totalCacheRead += liveAssistantUsage.cacheRead;
-          totalCacheWrite += liveAssistantUsage.cacheWrite;
-          totalCost += liveAssistantUsage.cost.total;
-        }
-
-        // ── context usage ──
-        // During streaming, ctx.getContextUsage() may be stale; estimate from usage.
-        const coreContextUsage = isStreaming && liveAssistantUsage ? null : ctx.getContextUsage();
-        const contextTokens =
-          coreContextUsage?.tokens ?? (latestUsage ? getUsageTokenTotal(latestUsage) : null);
-        const contextWindow = coreContextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
+        // Explicit null tokens mean context is unknown after compaction.
+        const contextTokens = live ? getUsageTokenTotal(live) : (context?.tokens ?? null);
+        const contextWindow = context?.contextWindow ?? ctx.model?.contextWindow ?? 0;
         const contextPercent =
-          contextTokens !== null ? ((contextTokens / contextWindow) * 100).toFixed(1) : '?';
+          contextTokens !== null && contextWindow > 0
+            ? ((contextTokens / contextWindow) * 100).toFixed(1)
+            : '?';
 
         // ── git branch (leftmost, before stats) ──
         const branch = footerData.getGitBranch();
@@ -488,26 +536,31 @@ export function createFooterRenderer(ctx: ExtensionContext, pi: ExtensionAPI) {
 
 export function registerFooter(pi: ExtensionAPI) {
   let enabled = false;
+  const usage: FooterUsageState = { revision: 0 };
 
   function enable(ctx: ExtensionContext) {
     enabled = true;
     liveThinkLevel = pi.getThinkingLevel();
     showFooterMcp = readPowerlineSettings(ctx.cwd)['footer-mcp'];
-    ctx.ui.setFooter(createFooterRenderer(ctx, pi));
+    ctx.ui.setFooter(createFooterRenderer(ctx, pi, usage));
   }
 
   function disable(ctx: ExtensionContext) {
     enabled = false;
+    usage.live = undefined;
     liveTui = null;
     ctx.ui.setFooter(undefined);
   }
 
   // enable on session start if powerline master switch + footer setting are both on
   pi.on('session_start', (_event, ctx) => {
+    usage.live = undefined;
     autoCompactEnabled = readAutoCompactEnabled(ctx.cwd);
     const s = readPowerlineSettings(ctx.cwd);
     if (s.powerline && s.footer) {
       enable(ctx);
+    } else if (enabled) {
+      disable(ctx);
     }
   });
 
@@ -549,28 +602,29 @@ export function registerFooter(pi: ExtensionAPI) {
 
   // ── real-time token updates during streaming ──
 
-  pi.on('agent_start', () => {
-    isStreaming = true;
-    liveAssistantUsage = null;
-  });
+  function resetUsage() {
+    usage.live = undefined;
+    usage.revision++;
+    if (enabled) liveTui?.requestRender();
+  }
+  pi.on('session_tree', resetUsage);
+  pi.on('session_compact', resetUsage);
 
   pi.on('message_update', (event) => {
-    if (!enabled) return;
-    if (isSessionAssistantMessage(event.message)) {
-      liveAssistantUsage = event.message.usage;
-      liveTui?.requestRender();
-    }
+    if (!enabled || !isSessionAssistantMessage(event.message)) return;
+    usage.live = event.message.usage;
+    liveTui?.requestRender();
   });
 
+  // A single agent run may stream multiple assistant messages between tool calls.
   pi.on('message_end', (event) => {
-    isStreaming = false;
-    if (!enabled) return;
-    if (isSessionAssistantMessage(event.message)) {
-      liveAssistantUsage =
-        event.message.stopReason === 'error' || event.message.stopReason === 'aborted'
-          ? null
-          : event.message.usage;
+    if (event.message.role === 'assistant') usage.live = undefined;
+    if (enabled) liveTui?.requestRender();
+  });
+  pi.on('agent_end', () => {
+    if (usage.live) {
+      usage.live = undefined;
+      liveTui?.requestRender();
     }
-    liveTui?.requestRender();
   });
 }

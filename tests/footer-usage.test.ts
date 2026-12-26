@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerFooter, type createFooterRenderer } from '../extensions/footer.ts';
+
+function usage(input: number, cacheRead = 0) {
+  return { input, output: 2, cacheRead, cacheWrite: 1, cost: { total: 0.01 } };
+}
+
+function assistant(input: number, cacheRead = 0, stopReason = 'stop') {
+  return { role: 'assistant', stopReason, usage: usage(input, cacheRead) };
+}
+
+function setup() {
+  const state = {
+    session: 's1',
+    leaf: 'a',
+    entries: [] as unknown[],
+    tokens: 100 as number | null,
+    scans: 0,
+    estimates: 0,
+  };
+  const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
+  registerFooter({
+    on: (name: string, fn: (event: unknown, ctx: unknown) => void) => handlers.set(name, fn),
+    getThinkingLevel: () => 'off',
+    getAllTools: () => [],
+    events: { on() {} },
+  } as any);
+  let footer: ReturnType<ReturnType<typeof createFooterRenderer>>;
+  const ctx = {
+    cwd: new URL('.', import.meta.url).pathname,
+    model: { provider: 'test', contextWindow: 1000 },
+    modelRegistry: { isUsingOAuth: () => false, getProvider: () => undefined },
+    sessionManager: {
+      getSessionId: () => state.session,
+      getLeafId: () => state.leaf,
+      getEntryCount: () => state.entries.length,
+      getEntries: () => {
+        state.scans++;
+        return state.entries;
+      },
+    },
+    getContextUsage: () => {
+      state.estimates++;
+      return { tokens: state.tokens, contextWindow: ctx.model.contextWindow };
+    },
+    ui: {
+      setFooter(factory: ReturnType<typeof createFooterRenderer>) {
+        footer?.dispose();
+        footer = factory(
+          { requestRender() {} },
+          { fg: (_: string, value: string) => value },
+          {
+            getGitBranch: () => null,
+            getExtensionStatuses: () => new Map([['mcp', 'MCP 1/1']]),
+            onBranchChange: () => () => {},
+          },
+        );
+      },
+    },
+  };
+  const emit = (name: string, event = {}) => {
+    const home = process.env.HOME;
+    try {
+      process.env.HOME = ctx.cwd;
+      handlers.get(name)?.(event, ctx);
+    } finally {
+      if (home === undefined) delete process.env.HOME;
+      else process.env.HOME = home;
+    }
+  };
+  emit('session_start');
+  return { state, ctx, emit, render: () => footer.render(160)[0], dispose: () => footer.dispose() };
+}
+
+test('footer caches scans and context until the session, leaf, count, model or renderer changes', (t) => {
+  const { state, ctx, emit, render, dispose } = setup();
+  t.after(dispose);
+  function check(expected: number) {
+    for (let i = 0; i < 5; i++) render();
+    assert.equal(state.scans, expected);
+    assert.equal(state.estimates, expected);
+  }
+  check(1);
+  state.entries.push({ type: 'usage', usage: usage(15) });
+  check(2);
+  assert.match(render(), /↑15 /);
+  state.leaf = 'b';
+  state.tokens = 200;
+  check(3);
+  assert.match(render(), /20\.0%/);
+  state.session = 's2';
+  check(4);
+  ctx.sessionManager = { ...ctx.sessionManager };
+  check(5);
+  ctx.model = { ...ctx.model, contextWindow: 2000 };
+  check(6);
+  assert.match(render(), /10\.0%/);
+  emit('session_tree');
+  check(7);
+  state.entries = [{ type: 'usage', usage: usage(9) }];
+  emit('session_start', { reason: 'reload' });
+  check(8);
+  assert.match(render(), /↑9 /);
+});
+
+test('native totals include all billed entries while CH uses only the last assistant', (t) => {
+  const { state, render, dispose } = setup();
+  t.after(dispose);
+  state.tokens = null;
+  state.entries = [
+    { type: 'message', message: assistant(1, 0, 'aborted') },
+    { type: 'message', message: assistant(2, 0, 'error') },
+    { type: 'message', message: assistant(3, 4) },
+    { type: 'usage', usage: usage(4) },
+    { type: 'message', message: { role: 'toolResult', usage: usage(5, 6) } },
+    { type: 'branch_summary', usage: usage(6) },
+    { type: 'compaction', usage: usage(7) },
+    { type: 'message', message: { role: 'toolResult' } },
+    { type: 'compaction' },
+  ];
+  assert.match(render(), /\?\/1\.0k ↑28 ↓14 R10 W7 CH50\.0% \$0\.070/);
+});
+
+test('streaming replaces partial usage across tool turns and clears on persistence or reload', (t) => {
+  const { state, emit, render, dispose } = setup();
+  t.after(dispose);
+  emit('agent_start');
+  emit('message_end', { message: { role: 'user' } });
+  emit('message_update', { message: assistant(1) });
+  assert.match(render(), /↑1 ↓2/);
+  const message = assistant(3, 4);
+  emit('message_update', { message });
+  assert.match(render(), /1\.0%.*↑3 ↓2 R4 W1 CH50\.0% \$0\.010/);
+  assert.equal(state.scans, 1);
+  emit('message_end', { message });
+  state.entries.push({ type: 'message', message });
+  assert.match(render(), /10\.0%.*↑3 ↓2 R4 W1 CH50\.0% \$0\.010/);
+  emit('message_end', { message: { role: 'toolResult' } });
+  emit('message_update', { message: assistant(6) });
+  assert.match(render(), /↑9 ↓4 R4 W2 CH0\.0% \$0\.020/);
+  assert.equal(state.scans, 2);
+  emit('agent_end');
+  assert.match(render(), /↑3 ↓2 /);
+  emit('message_update', { message: assistant(6) });
+  emit('session_start', { reason: 'reload' });
+  assert.match(render(), /↑3 ↓2 R4 W1 CH50\.0% \$0\.010/);
+});
