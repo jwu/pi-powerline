@@ -1,3 +1,10 @@
+## [0.11.5](https://github.com/jwu/pi-powerline/compare/v0.11.4...v0.11.5) (2026-12-26)
+
+
+### Bug Fixes
+
+* **footer:** include all billed session entries and cache usage scans ([d409dcf](https://github.com/jwu/pi-powerline/commit/d409dcfb34e1d2bef1dacea92c835a02d6f044f3))
+
 ## [0.11.4](https://github.com/jwu/pi-powerline/compare/v0.11.3...v0.11.4) (2026-12-14)
 
 
