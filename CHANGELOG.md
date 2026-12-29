@@ -1,3 +1,10 @@
+## [0.12.3](https://github.com/jwu/pi-powerline/compare/v0.12.2...v0.12.3) (2026-12-29)
+
+
+### Performance Improvements
+
+* reuse statusline colors and skip redundant footer layout work ([687db41](https://github.com/jwu/pi-powerline/commit/687db415c0d036be95c5bc366dd7777671484b61))
+
 ## [0.12.2](https://github.com/jwu/pi-powerline/compare/v0.12.1...v0.12.2) (2026-12-29)
 
 
