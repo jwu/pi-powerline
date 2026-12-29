@@ -1,3 +1,15 @@
+## [0.12.2](https://github.com/jwu/pi-powerline/compare/v0.12.1...v0.12.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **footer:** keep clipped metrics from showing misleading values ([bb550f8](https://github.com/jwu/pi-powerline/commit/bb550f8d004095629c9ebc02147b9087da77e316))
+
+
+### Performance Improvements
+
+* reuse unchanged statusline regions and resolve values on demand ([1c47c73](https://github.com/jwu/pi-powerline/commit/1c47c7379488341ec05368c70f44cebb517ba5a0))
+
 ## [0.12.1](https://github.com/jwu/pi-powerline/compare/v0.12.0...v0.12.1) (2026-12-29)
 
 
