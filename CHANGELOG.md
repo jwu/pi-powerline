@@ -1,3 +1,15 @@
+## [0.12.1](https://github.com/jwu/pi-powerline/compare/v0.12.0...v0.12.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* respect Nerd Font preferences and detect Windows Terminal ([80b0828](https://github.com/jwu/pi-powerline/commit/80b08280d4f94c490b6f2a1ae5097b4cfea5cde4)), closes [#5](https://github.com/jwu/pi-powerline/issues/5) [#6](https://github.com/jwu/pi-powerline/issues/6)
+
+
+### Performance Improvements
+
+* **editor:** memoize final width clipping of unchanged editor lines ([846abef](https://github.com/jwu/pi-powerline/commit/846abefa1caed528fcf3fc195c7571a769ccfb96))
+
 # [0.12.0](https://github.com/jwu/pi-powerline/compare/v0.11.5...v0.12.0) (2026-12-29)
 
 
