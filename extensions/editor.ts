@@ -14,7 +14,7 @@ import {
   type ThemeColor,
 } from '@earendil-works/pi-coding-agent';
 import { getBreadcrumbData, renderBreadcrumbInfo } from './breadcrumb.ts';
-import { renderRow, editorGlyph, type LayoutConfig } from './layout.ts';
+import { createRowRenderer, editorGlyph, type LayoutConfig } from './layout.ts';
 import { hasNerdFonts } from './utils.ts';
 import { readPowerlineSettings } from './settings.ts';
 
@@ -22,10 +22,10 @@ import { readPowerlineSettings } from './settings.ts';
 function renderPromptPrefix(
   lines: string[],
   width: number,
-  borderChar: string,
+  topBorder: string,
   prefixChar: string,
   indentChar: string,
-  bottomBorder?: string,
+  bottomBorder: string,
 ): string[] {
   // Pi 1.6+ 的 render() 结果是只读缓存数组：返回副本，避免调用方原地修改。
   if (lines.length < 3) return [...lines];
@@ -41,7 +41,7 @@ function renderPromptPrefix(
 
   const result: string[] = [];
 
-  result.push(borderChar.repeat(width));
+  result.push(topBorder);
 
   for (let i = 1; i < bottomIdx; i++) {
     if (i === 1) {
@@ -52,10 +52,10 @@ function renderPromptPrefix(
   }
 
   if (bottomIdx === 1) {
-    result.push(prefixChar + ' ' + ' '.repeat(width - 2));
+    result.push(prefixChar + ' ' + ' '.repeat(Math.max(0, width - 2)));
   }
 
-  result.push(bottomBorder ?? borderChar.repeat(width));
+  result.push(bottomBorder);
 
   for (let i = bottomIdx + 1; i < lines.length; i++) {
     result.push(lines[i] ?? '');
@@ -84,6 +84,16 @@ export interface PromptPrefixColorTokens {
 export class PromptPrefixEditor extends CustomEditor {
   private readonly tuiRef: any;
 
+  private readonly renderTop = createRowRenderer('top');
+  private readonly renderBottom = createRowRenderer('bottom');
+  private frame?: {
+    width: number;
+    border: string;
+    line: string;
+    info?: string;
+    top?: string;
+    customFill: boolean;
+  };
   private truncateCacheWidth: number | undefined;
   private readonly truncateCache = new Map<string, string>();
 
@@ -139,26 +149,25 @@ export class PromptPrefixEditor extends CustomEditor {
     const prompt = editorGlyph(layout?.prompt, isBash ? undefined : layout?.promptColor, '❯', (t) =>
       color(tokens.prefix, t),
     );
-    const values: Record<string, string> =
-      layout?.top || layout?.bottom
-        ? { ...this.getValues(), mode: isBash ? 'BASH' : 'INSERT' }
-        : {};
-    const result = renderPromptPrefix(
-      lines,
-      renderWidth,
-      border,
-      prompt,
-      tokens.indent ? color(tokens.indent, ' ') : ' ',
-      layout?.bottom ? renderRow('bottom', renderWidth, layout, values, border) : undefined,
-    );
-
-    if (layout?.top) result[0] = renderRow('top', renderWidth, layout, values, border);
-    if (!layout?.top && breadcrumbMode === 'inner') {
-      const ctx = liveCtx;
-      if (ctx && theme) {
-        const data = getBreadcrumbData(ctx, nerdFonts);
-        const infoPart = renderBreadcrumbInfo(data, theme, false);
-
+    const mode = isBash ? 'BASH' : 'INSERT';
+    const values = layout?.top || layout?.bottom ? this.getValues() : {};
+    const customFill = !!(layout?.fill || layout?.borderColor);
+    if (
+      !this.frame ||
+      this.frame.width !== renderWidth ||
+      this.frame.border !== border ||
+      this.frame.customFill !== customFill
+    ) {
+      this.frame = { width: renderWidth, border, customFill, line: border.repeat(renderWidth) };
+    }
+    const frame = this.frame;
+    let top = frame.line;
+    if (layout?.top) top = this.renderTop(renderWidth, layout, values, border, mode);
+    else if (breadcrumbMode === 'inner' && liveCtx && theme) {
+      const data = getBreadcrumbData(liveCtx, nerdFonts);
+      const infoPart = renderBreadcrumbInfo(data, theme, false);
+      if (frame.info === infoPart && frame.top !== undefined) top = frame.top;
+      else {
         const infoWidth = visibleWidth(infoPart);
         // '─ ' (2) + info + ' ' (1) + dashes → total width
         let paddingLen = renderWidth - 3 - infoWidth;
@@ -175,7 +184,7 @@ export class PromptPrefixEditor extends CustomEditor {
         }
 
         if (paddingLen >= 0) {
-          result[0] =
+          top =
             border +
             ' ' +
             displayInfo +
@@ -184,8 +193,18 @@ export class PromptPrefixEditor extends CustomEditor {
               ? border.repeat(paddingLen)
               : color(tokens.border, '─'.repeat(paddingLen)));
         }
+        frame.top = top;
+        frame.info = infoPart;
       }
     }
+    const result = renderPromptPrefix(
+      lines,
+      renderWidth,
+      top,
+      prompt,
+      tokens.indent ? color(tokens.indent, ' ') : ' ',
+      layout?.bottom ? this.renderBottom(renderWidth, layout, values, border, mode) : frame.line,
+    );
 
     if (this.truncateCacheWidth !== renderWidth) {
       this.truncateCache.clear();
@@ -207,9 +226,13 @@ export function updateTheme(theme: Theme): void {
 }
 
 /** Register the custom editor extension. Controlled by powerline master switch + breadcrumb mode. */
-export function registerEditor(pi: ExtensionAPI, getValues?: () => Record<string, string>) {
+export function registerEditor(
+  pi: ExtensionAPI,
+  getValues?: () => Record<string, string>,
+  readSettings = readPowerlineSettings,
+) {
   function refresh(ctx: ExtensionContext) {
-    const s = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
+    const s = readSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
     layout = s.layout;
     nerdFonts = hasNerdFonts(s.nerdFonts);
     breadcrumbMode = s.breadcrumb;

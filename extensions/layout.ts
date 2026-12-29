@@ -99,7 +99,70 @@ function renderSide(row: Row, side: Side, layout: LayoutConfig, values: Record<s
     .join('');
 }
 
-/** Keep both sides visible on narrow terminals. Count cells, not UTF-16 units. */
+// A side depends only on its named values. Snapshot each getter once and keep one result.
+function createSideRenderer(row: Row, side: Side, layout: LayoutConfig) {
+  const items = layout[row]?.[side] ?? [];
+  const keys = [
+    ...new Set(
+      items
+        .map((item) => (typeof item === 'string' ? item : item?.name))
+        .filter((key): key is string => typeof key === 'string'),
+    ),
+  ];
+  const snapshot: Record<string, string> = Object.create(null);
+  let output: string | undefined;
+  return (values: Record<string, string>, mode?: string) => {
+    let changed = output === undefined;
+    for (const key of keys) {
+      const value =
+        key === 'mode' && mode !== undefined
+          ? mode
+          : Object.hasOwn(values, key)
+            ? values[key]
+            : undefined;
+      if (snapshot[key] === value) continue;
+      if (value === undefined) delete snapshot[key];
+      else snapshot[key] = value;
+      changed = true;
+    }
+    if (changed) output = renderSide(row, side, layout, snapshot);
+    return output!;
+  };
+}
+
+/** Cache only the latest frame per row. Settings reloads replace the layout object. */
+export function createRowRenderer(row: Row) {
+  let config: LayoutConfig | undefined;
+  let left: ReturnType<typeof createSideRenderer>;
+  let right: ReturnType<typeof createSideRenderer>;
+  let last:
+    { width: number; left: string; right: string; fill: string; result: string } | undefined;
+  return (
+    width: number,
+    layout: LayoutConfig,
+    values: Record<string, string>,
+    border?: string,
+    mode?: string,
+  ) => {
+    if (config !== layout) {
+      config = layout;
+      left = createSideRenderer(row, 'left', layout);
+      right = createSideRenderer(row, 'right', layout);
+    }
+    const a = left(values, mode),
+      b = right(values, mode);
+    const fill =
+      row === 'footer'
+        ? ' '
+        : (border ?? editorGlyph(layout.fill, layout.borderColor, '─', (s) => s));
+    if (last && last.width === width && last.left === a && last.right === b && last.fill === fill)
+      return last.result;
+    const result = joinSides(width, a, b, fill);
+    last = { width, left: a, right: b, fill, result };
+    return result;
+  };
+}
+
 export function renderRow(
   row: Row,
   width: number,
@@ -107,9 +170,12 @@ export function renderRow(
   values: Record<string, string>,
   border?: string,
 ): string {
+  return createRowRenderer(row)(width, layout, values, border);
+}
+
+/** Keep both sides visible on narrow terminals. Count cells, not UTF-16 units. */
+function joinSides(width: number, left: string, right: string, fill: string): string {
   if (width <= 0) return '';
-  let left = renderSide(row, 'left', layout, values);
-  let right = renderSide(row, 'right', layout, values);
   const gap = left && right && width > 2 ? 1 : 0;
   const room = width - gap;
   if (visibleWidth(left) + visibleWidth(right) > room) {
@@ -117,9 +183,5 @@ export function renderRow(
     left = truncateToWidth(left, limit, '…');
     right = truncateToWidth(right, room - visibleWidth(left), '…');
   }
-  const fill =
-    row === 'footer'
-      ? ' '
-      : (border ?? editorGlyph(layout.fill, layout.borderColor, '─', (s) => s));
   return left + fill.repeat(Math.max(0, width - visibleWidth(left) - visibleWidth(right))) + right;
 }

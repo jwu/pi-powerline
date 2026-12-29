@@ -16,13 +16,13 @@
 
 import { readFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { hasNerdFonts, hexFg, withIcon } from './utils.ts';
-import { getBreadcrumbData } from './breadcrumb.ts';
-import { renderRow, type LayoutConfig } from './layout.ts';
+
+import { createRowRenderer, type LayoutConfig } from './layout.ts';
 import { readPowerlineSettings } from './settings.ts';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -400,6 +400,74 @@ function createValues(ctx: ExtensionContext, pi: ExtensionAPI, usage: FooterUsag
     | { getGitBranch(): string | null; getExtensionStatuses(): ReadonlyMap<string, string> }
     | undefined;
   let mcp: (() => string | undefined) | undefined;
+  let snapshot: ReturnType<typeof readMetrics> | undefined;
+  const metrics = () => (snapshot ??= readMetrics(ctx, readUsage, usage));
+  // Accessors are evaluated only for the components used in a configured row.
+  const values = {
+    get mode() {
+      return ctx.ui.getEditorText?.().trimStart().startsWith('!') ? 'BASH' : 'INSERT';
+    },
+    get model() {
+      return ctx.model?.name || ctx.model?.id || 'no-model';
+    },
+    get folder() {
+      return basename(ctx.cwd) || ctx.cwd;
+    },
+    get cwd() {
+      return ctx.cwd;
+    },
+    get provider() {
+      return ctx.model?.provider ?? '';
+    },
+    get session() {
+      return pi.getSessionName?.() ?? '';
+    },
+    get branch() {
+      return data?.getGitBranch() ?? '';
+    },
+    get thinking() {
+      return ctx.model?.reasoning ? pi.getThinkingLevel() : '';
+    },
+    get context() {
+      const { contextPercent, contextWindow } = metrics();
+      return (
+        (contextPercent === '?' ? '?' : contextPercent + '%') + '/' + formatTokens(contextWindow)
+      );
+    },
+    get bar() {
+      const { contextPercent, contextPercentNum } = metrics();
+      const cells = Math.min(10, Math.max(0, Math.round(contextPercentNum / 10)));
+      return contextPercent === '?' ? '' : '█'.repeat(cells) + '░'.repeat(10 - cells);
+    },
+    get input() {
+      const n = metrics().totalInput;
+      return n ? '↑' + formatTokens(n) : '';
+    },
+    get output() {
+      const n = metrics().totalOutput;
+      return n ? '↓' + formatTokens(n) : '';
+    },
+    get cacheRead() {
+      const n = metrics().totalCacheRead;
+      return n ? 'R' + formatTokens(n) : '';
+    },
+    get cacheWrite() {
+      const n = metrics().totalCacheWrite;
+      return n ? 'W' + formatTokens(n) : '';
+    },
+    get cacheHit() {
+      const latest = metrics().latestUsage;
+      const hit = latest && getCacheHitRate(latest);
+      return hit === undefined ? '' : 'CH' + hit.toFixed(1) + '%';
+    },
+    get cost() {
+      const total = metrics().totalCost;
+      return total || isSubscriptionAuth(ctx) ? '$' + total.toFixed(3) : '';
+    },
+    get mcp() {
+      return data?.getExtensionStatuses().get('mcp') || mcp?.() || '';
+    },
+  };
   return {
     readUsage,
     attach(source: typeof data, getMcp?: typeof mcp) {
@@ -407,40 +475,8 @@ function createValues(ctx: ExtensionContext, pi: ExtensionAPI, usage: FooterUsag
       mcp = getMcp;
     },
     values(): Record<string, string> {
-      const { modelName, folder } = getBreadcrumbData(ctx);
-      const {
-        totalInput,
-        totalOutput,
-        totalCacheRead,
-        totalCacheWrite,
-        totalCost,
-        latestUsage,
-        contextPercent,
-        contextPercentNum,
-        contextWindow,
-      } = readMetrics(ctx, readUsage, usage);
-      const hit = latestUsage && getCacheHitRate(latestUsage);
-      const cells = Math.min(10, Math.max(0, Math.round(contextPercentNum / 10)));
-      return {
-        mode: ctx.ui.getEditorText?.().trimStart().startsWith('!') ? 'BASH' : 'INSERT',
-        model: modelName,
-        folder,
-        cwd: ctx.cwd,
-        provider: ctx.model?.provider ?? '',
-        session: pi.getSessionName?.() ?? '',
-        branch: data?.getGitBranch() ?? '',
-        thinking: ctx.model?.reasoning ? pi.getThinkingLevel() : '',
-        context:
-          (contextPercent === '?' ? '?' : contextPercent + '%') + '/' + formatTokens(contextWindow),
-        bar: contextPercent === '?' ? '' : '█'.repeat(cells) + '░'.repeat(10 - cells),
-        input: totalInput ? '↑' + formatTokens(totalInput) : '',
-        output: totalOutput ? '↓' + formatTokens(totalOutput) : '',
-        cacheRead: totalCacheRead ? 'R' + formatTokens(totalCacheRead) : '',
-        cacheWrite: totalCacheWrite ? 'W' + formatTokens(totalCacheWrite) : '',
-        cacheHit: hit === undefined ? '' : 'CH' + hit.toFixed(1) + '%',
-        cost: totalCost || isSubscriptionAuth(ctx) ? '$' + totalCost.toFixed(3) : '',
-        mcp: data?.getExtensionStatuses().get('mcp') || mcp?.() || '',
-      };
+      snapshot = undefined;
+      return values;
     },
   };
 }
@@ -477,6 +513,23 @@ export function createFooterRenderer(
     const unsubBranch = footerData.onBranchChange(() => tui.requestRender());
     const unwatchTools = watchToolCount(pi, tui);
 
+    const renderFooter = createRowRenderer('footer');
+    // Clipping is expensive on small terminals. Each stage retains one exact input.
+    function clipper(ellipsis: string) {
+      let input: string | undefined;
+      let columns = -1;
+      let output = '';
+      return (text: string, limit: number) => {
+        if (input !== text || columns !== limit) {
+          input = text;
+          columns = limit;
+          output = truncateToWidth(text, limit, ellipsis);
+        }
+        return output;
+      };
+    }
+    const clipStats = clipper('...');
+    const clipRemaining = clipper('');
     function defaultLine(width: number, extensionStatuses: ReadonlyMap<string, string>) {
       const {
         totalInput,
@@ -524,9 +577,12 @@ export function createFooterRenderer(
       }
 
       let statsLeft = statsParts.join(' ');
-      let statsLeftWidth = visibleWidth(statsLeft);
+      // Unstyled stats contain only ASCII and single-cell arrows. Avoid scanning a
+      // different token count on each frame. Theme output still needs ANSI-aware width.
+      let statsLeftWidth =
+        contextPercentStr === contextPercentDisplay ? statsLeft.length : visibleWidth(statsLeft);
       if (statsLeftWidth > width) {
-        statsLeft = truncateToWidth(statsLeft, width, '...');
+        statsLeft = clipStats(statsLeft, width);
         statsLeftWidth = visibleWidth(statsLeft);
       }
 
@@ -576,7 +632,7 @@ export function createFooterRenderer(
           statsLine = gitFull + dimLeft + dimPadding + coloredRight;
         } else {
           const availStats = width - gitFullWidth - minPad - rightWidth;
-          const statsTrimmed = availStats > 0 ? truncateToWidth(statsLeft, availStats, '') : '';
+          const statsTrimmed = availStats > 0 ? clipRemaining(statsLeft, availStats) : '';
           const statsTrimmedWidth = visibleWidth(statsTrimmed);
           const pad = width - gitFullWidth - statsTrimmedWidth - rightWidth;
           const dimPadding = pad > 0 ? theme.fg('dim', ' '.repeat(pad)) : '';
@@ -585,7 +641,7 @@ export function createFooterRenderer(
       }
       if (!statsLine) {
         const availStats = width - minPad;
-        const statsTrimmed = availStats > 0 ? truncateToWidth(statsLeft, availStats, '') : '';
+        const statsTrimmed = availStats > 0 ? clipRemaining(statsLeft, availStats) : '';
         statsLine = theme.fg('dim', statsTrimmed);
       }
 
@@ -604,10 +660,15 @@ export function createFooterRenderer(
         const extensionStatuses = footerData.getExtensionStatuses() as Map<string, string>;
         const lines = [
           layout?.footer
-            ? renderRow('footer', width, layout, source.values())
+            ? renderFooter(width, layout, source.values())
             : defaultLine(width, extensionStatuses),
         ];
         // ── line 3: extension statuses ("mcp" moves to the stats line when enabled) ──
+        if (
+          !extensionStatuses.size ||
+          (showFooterMcp && extensionStatuses.size === 1 && extensionStatuses.has('mcp'))
+        )
+          return lines;
         const remainingStatuses = Array.from(extensionStatuses.entries())
           .filter(([key]) => !(showFooterMcp && key === 'mcp'))
           .sort(([a], [b]) => a.localeCompare(b))
@@ -627,7 +688,7 @@ export function createFooterRenderer(
 // module registration
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function registerFooter(pi: ExtensionAPI) {
+export function registerFooter(pi: ExtensionAPI, readSettings = readPowerlineSettings) {
   let enabled = false;
   const usage: FooterUsageState = { revision: 0 };
   let source: ReturnType<typeof createValues> | undefined;
@@ -635,7 +696,7 @@ export function registerFooter(pi: ExtensionAPI) {
   function enable(ctx: ExtensionContext) {
     enabled = true;
     liveThinkLevel = pi.getThinkingLevel();
-    const settings = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
+    const settings = readSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
     showFooterMcp = settings['footer-mcp'];
     source = createValues(ctx, pi, usage);
     ctx.ui.setFooter(
@@ -662,7 +723,7 @@ export function registerFooter(pi: ExtensionAPI) {
     usage.live = undefined;
     autoCompactEnabled =
       ctx.isProjectTrusted?.() === false ? true : readAutoCompactEnabled(ctx.cwd);
-    const s = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
+    const s = readSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
     if (s.powerline && s.footer) {
       enable(ctx);
     } else {
@@ -680,7 +741,7 @@ export function registerFooter(pi: ExtensionAPI) {
 
   // model switch may affect reasoning support / provider count
   pi.on('model_select', (_event, ctx) => {
-    const s = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
+    const s = readSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
     const show = s.powerline && s.footer;
     if (show && !enabled) {
       enable(ctx);
@@ -695,7 +756,7 @@ export function registerFooter(pi: ExtensionAPI) {
   // re-evaluate on /powerline command (settings changed)
   pi.events.on('powerline_settings_changed', (ctx) => {
     const c = ctx as ExtensionContext;
-    const s = readPowerlineSettings(c.cwd, c.isProjectTrusted?.() ?? true);
+    const s = readSettings(c.cwd, c.isProjectTrusted?.() ?? true);
     const show = s.powerline && s.footer;
     if (show && !enabled) {
       enable(c);

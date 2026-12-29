@@ -5,6 +5,7 @@ import { registerFooter } from './footer.ts';
 import { registerHeader } from './header.ts';
 import { registerWidget } from './widget.ts';
 import {
+  createSettingsReader,
   previews,
   previewLayout,
   powerlinePaths,
@@ -50,12 +51,18 @@ export default function (pi: ExtensionAPI) {
     default: false,
   });
 
-  pi.on('session_start', () => previewLayout('off'));
-  // register all sub-extensions
-  const getValues = registerFooter(pi);
-  registerEditor(pi, getValues);
-  registerHeader(pi);
-  registerWidget(pi);
+  // Invalidate before the component listeners read a new session or configuration.
+  const settings = createSettingsReader();
+  pi.on('session_start', () => {
+    previewLayout('off');
+    settings.invalidate();
+  });
+  pi.on('model_select', settings.invalidate);
+  pi.events.on('powerline_settings_changed', settings.invalidate);
+  const getValues = registerFooter(pi, settings.read);
+  registerEditor(pi, getValues, settings.read);
+  registerHeader(pi, settings.read);
+  registerWidget(pi, settings.read);
 
   // unified /powerline command
   pi.registerCommand('powerline', {

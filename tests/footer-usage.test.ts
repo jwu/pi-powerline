@@ -20,7 +20,7 @@ function setup() {
     estimates: 0,
   };
   const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
-  registerFooter({
+  const values = registerFooter({
     on: (name: string, fn: (event: unknown, ctx: unknown) => void) => handlers.set(name, fn),
     getThinkingLevel: () => 'off',
     getAllTools: () => [],
@@ -70,8 +70,29 @@ function setup() {
     }
   };
   emit('session_start');
-  return { state, ctx, emit, render: () => footer.render(160)[0], dispose: () => footer.dispose() };
+  return {
+    state,
+    ctx,
+    emit,
+    values,
+    render: () => footer.render(160)[0],
+    dispose: () => footer.dispose(),
+  };
 }
+
+test('requesting only folder and model skips usage scans and still tracks live totals', (t) => {
+  const { state, values, emit, dispose } = setup();
+  t.after(dispose);
+  const data = values() as Record<string, string>;
+  assert.equal(data.folder, 'tests');
+  assert.equal(state.scans, 0);
+  assert.equal(state.estimates, 0);
+  emit('message_update', { message: assistant(42) });
+  assert.equal((values() as Record<string, string>).input, '↑42');
+  emit('message_update', { message: assistant(77) });
+  assert.equal((values() as Record<string, string>).input, '↑77');
+  assert.equal(state.scans, 1);
+});
 
 test('footer caches scans and context until the session, leaf, count, model or renderer changes', (t) => {
   const { state, ctx, emit, render, dispose } = setup();

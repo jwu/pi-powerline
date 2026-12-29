@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripVTControlCharacters as plain } from 'node:util';
 import { visibleWidth } from '@earendil-works/pi-tui';
-import { editorGlyph, renderRow, type LayoutConfig } from '../extensions/layout.ts';
+import {
+  createRowRenderer,
+  editorGlyph,
+  renderRow,
+  type LayoutConfig,
+} from '../extensions/layout.ts';
 
 const values = {
   model: '测试模型',
@@ -19,6 +24,33 @@ const values = {
   cwd: '/tmp/example',
   mcp: 'MCP 1/2',
 };
+
+test('a retained row tracks mode, branch, missing values, style changes and resizing', () => {
+  const render = createRowRenderer('top');
+  const layout: LayoutConfig = { top: { left: ['mode', 'branch'], right: ['output'] }, sep: '|' };
+  let reads = 0;
+  let output = '↓1';
+  const data: Record<string, string> = {
+    branch: 'main',
+    get output() {
+      reads++;
+      return output;
+    },
+    get cost(): string {
+      throw new Error('unselected component read');
+    },
+  };
+  assert.equal(render(20, layout, data, '─', 'INSERT'), 'INSERT|main───────↓1');
+  assert.equal(reads, 1);
+  assert.equal(render(20, layout, data, '─', 'INSERT'), 'INSERT|main───────↓1');
+  output = '↓2';
+  delete data.branch;
+  assert.equal(render(12, layout, data, '·', 'BASH'), 'BASH······↓2');
+  data.branch = '中文';
+  assert.equal(render(12, layout, data, '·', 'BASH'), 'BASH|中文·↓2');
+  assert.equal(render(12, { ...layout, sep: '/' }, data, '·', 'BASH'), 'BASH/中文·↓2');
+  assert.equal(reads, 5);
+});
 
 test('six independent regions render in reading order, skipping absent components', () => {
   const layout: LayoutConfig = {

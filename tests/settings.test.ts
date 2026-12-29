@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  createSettingsReader,
   readPowerlineSettings,
   readSettings,
   writePowerlineSetting,
@@ -59,6 +60,21 @@ function writeConfig(dir: string, value: unknown) {
   writeFileSync(path, JSON.stringify(value));
   return path;
 }
+
+test('one settings read per refresh, scoped to registration, cwd and trust', () => {
+  let loads = 0;
+  const reader = createSettingsReader(() => {
+    loads++;
+    return { ...DEFAULT_SETTINGS };
+  });
+  for (let i = 0; i < 100; i++) reader.read('/a', true);
+  assert.equal(loads, 1);
+  reader.read('/a', false);
+  reader.read('/b', false);
+  reader.invalidate();
+  reader.read('/b', false);
+  assert.equal(loads, 4);
+});
 
 test('standalone keys override legacy keys within each trusted scope', () => {
   const agent = join(testHome!, 'custom-agent');

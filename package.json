@@ -38,6 +38,7 @@
   "license": "MIT",
   "scripts": {
     "test": "bun test",
+    "bench": "node --experimental-transform-types scripts/bench.mjs",
     "typecheck": "bun tsc --noEmit --ignoreDeprecations 6.0",
     "lint": "bun run format:check && bun run typecheck",
     "format": "prettier --write '**/*.ts'",

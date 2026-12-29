@@ -149,6 +149,21 @@ export function readPowerlineSettings(cwd: string, trusted = true): PowerlineSet
   return settings;
 }
 
+/** Share one settings snapshot across a registration's event handlers. */
+export function createSettingsReader(load = readPowerlineSettings) {
+  let previous: { cwd: string; trusted: boolean; settings: PowerlineSettings } | undefined;
+  return {
+    invalidate() {
+      previous = undefined;
+    },
+    read(cwd = process.cwd(), trusted = true) {
+      if (previous?.cwd !== cwd || previous.trusted !== trusted)
+        previous = { cwd, trusted, settings: load(cwd, trusted) };
+      return previous.settings;
+    },
+  };
+}
+
 type PluginSettings = Omit<PowerlineSettings, 'quietStartup'>;
 
 export function writePowerlineSetting<K extends keyof PluginSettings>(
