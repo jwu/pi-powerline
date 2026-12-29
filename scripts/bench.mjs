@@ -6,6 +6,46 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { stripVTControlCharacters as plain } from 'node:util';
+import { visibleWidth, truncateToWidth } from '@earendil-works/pi-tui';
+
+const customStyles = {
+  minimal: {
+    layout: {
+      top: { left: ['folder'], right: ['branch'] },
+      bottom: { left: [], right: [] },
+      footer: { left: ['input', 'output'], right: ['thinking'] },
+      componentSep: ' / ',
+      fill: ' ',
+      prompt: '>',
+    },
+  },
+  partial: {
+    layout: {
+      bottom: { left: ['mode', 'branch'], right: ['context', 'cost'] },
+      fill: '·',
+      componentSep: ' │ ',
+      borderColor: '#68b6ef',
+      promptColor: '#66c8ff',
+    },
+  },
+  custom: {
+    layout: {
+      top: {
+        left: [
+          { text: 'π', fg: '#13121b', bg: '#fa9581', padding: 1 },
+          { name: 'folder', fg: '#121022', bg: '#88e2cc', padding: 1 },
+        ],
+        right: ['provider', 'model'],
+      },
+      bottom: { left: ['session'], right: ['mode', 'thinking'] },
+      footer: { left: ['branch', 'input', 'output'], right: ['cacheHit', 'context'] },
+      sep: { left: '', right: '' },
+      componentSep: ' / ',
+      prompt: 'λ',
+    },
+  },
+};
 
 const base = process.env.BASE || 'v0.12.1';
 const width = Number(process.env.COLUMNS_BENCH || 140);
@@ -128,20 +168,54 @@ try {
     `${process.version} | ${width} cols | ${rounds} alternating pairs × ${frames} frames | median µs/frame`,
   );
   console.log(`layout   mode     ${base}  current  reduction     p50 old/new     p95 old/new`);
-  for (const name of ['default', 'aurora', 'paper', 'ember', 'lagoon']) {
+  for (const name of [
+    'default',
+    'aurora',
+    'paper',
+    'ember',
+    'lagoon',
+    ...Object.keys(customStyles),
+  ]) {
     writeFileSync(
       join(agent, 'extensions/pi-powerline.json'),
-      name === 'default' ? '{}' : readFileSync(`examples/${name}.json`),
+      name === 'default'
+        ? '{}'
+        : customStyles[name]
+          ? JSON.stringify(customStyles[name])
+          : readFileSync(`examples/${name}.json`),
     );
     const pair = [await setup(old), await setup(process.cwd())];
     try {
-      for (const w of [27, 31, 40, 80, width, 200])
-        for (const i of [0, 1, 200, 999, 1000, 3000, 3100, 80000, 120000, 1])
-          assert.deepEqual(
-            pair[1].render(i, w),
-            pair[0].render(i, w),
-            `${name} ${w} columns at frame ${i}`,
-          );
+      for (const w of [27, 31, 40, 80, width, 200]) {
+        for (const i of [0, 1, 200, 999, 1000, 3000, 3100, 80000, 120000, 1]) {
+          const current = pair[1].render(i, w);
+          const original = pair[0].render(i, w);
+          const message = `${name} ${w} columns at frame ${i}`;
+          assert.deepEqual(current[0], original[0], message);
+          if ((name === 'default' || name === 'partial') && current[1][0] !== original[1][0]) {
+            // The old footer silently truncated amounts. Validate the exact full fields that fit.
+            const full = plain(pair[0].render(i, 240)[1][0]);
+            const git = ' feat/sidebar ';
+            const right =
+              w >= visibleWidth(git + 'MCP 3/3  high') + 2 ? 'MCP 3/3  high' : ' high';
+            const stats = full
+              .slice(git.length, full.indexOf('MCP'))
+              .trim()
+              .split(/ (?=[↑↓RW$]|CH)/);
+            const space = w - visibleWidth(git + right) - 2;
+            let expected = plain(truncateToWidth(stats[0], space, '…'));
+            for (const part of stats.slice(1)) {
+              if (visibleWidth(expected + ' ' + part) > space) break;
+              expected += ' ' + part;
+            }
+            assert.equal(
+              plain(current[1][0]),
+              git + expected + ' '.repeat(w - visibleWidth(git + expected + right)) + right,
+              message,
+            );
+          } else assert.deepEqual(current[1], original[1], message);
+        }
+      }
       for (const mode of ['stream', 'digits', 'idle']) {
         const times = [[], []];
         for (const impl of pair) sample(impl, mode, frames);

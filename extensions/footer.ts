@@ -514,22 +514,23 @@ export function createFooterRenderer(
     const unwatchTools = watchToolCount(pi, tui);
 
     const renderFooter = createRowRenderer('footer');
-    // Clipping is expensive on small terminals. Each stage retains one exact input.
-    function clipper(ellipsis: string) {
-      let input: string | undefined;
-      let columns = -1;
-      let output = '';
-      return (text: string, limit: number) => {
-        if (input !== text || columns !== limit) {
-          input = text;
-          columns = limit;
-          output = truncateToWidth(text, limit, ellipsis);
-        }
-        return output;
-      };
+    // Never present a clipped number as complete. Keep whole stats in display order.
+    // When even the context label is too wide, mark the truncation explicitly.
+    let clipped: { text: string; width: number; output: string } | undefined;
+    function fitStats(parts: string[], text: string, width: number) {
+      if (width <= 0) return '';
+      if (clipped?.text === text && clipped.width === width) return clipped.output;
+      let output = truncateToWidth(parts[0], width, '…');
+      let used = visibleWidth(output);
+      for (let i = 1; i < parts.length; i++) {
+        const next = used + 1 + visibleWidth(parts[i]);
+        if (next > width) break;
+        output += ' ' + parts[i];
+        used = next;
+      }
+      clipped = { text, width, output };
+      return output;
     }
-    const clipStats = clipper('...');
-    const clipRemaining = clipper('');
     function defaultLine(width: number, extensionStatuses: ReadonlyMap<string, string>) {
       const {
         totalInput,
@@ -576,16 +577,11 @@ export function createFooterRenderer(
         statsParts.push(costStr);
       }
 
-      let statsLeft = statsParts.join(' ');
+      const statsLeft = statsParts.join(' ');
       // Unstyled stats contain only ASCII and single-cell arrows. Avoid scanning a
       // different token count on each frame. Theme output still needs ANSI-aware width.
-      let statsLeftWidth =
+      const statsLeftWidth =
         contextPercentStr === contextPercentDisplay ? statsLeft.length : visibleWidth(statsLeft);
-      if (statsLeftWidth > width) {
-        statsLeft = clipStats(statsLeft, width);
-        statsLeftWidth = visibleWidth(statsLeft);
-      }
-
       // ── right side: MCP status (optional) + think level ──
 
       let mcpStatus = '';
@@ -632,7 +628,7 @@ export function createFooterRenderer(
           statsLine = gitFull + dimLeft + dimPadding + coloredRight;
         } else {
           const availStats = width - gitFullWidth - minPad - rightWidth;
-          const statsTrimmed = availStats > 0 ? clipRemaining(statsLeft, availStats) : '';
+          const statsTrimmed = fitStats(statsParts, statsLeft, availStats);
           const statsTrimmedWidth = visibleWidth(statsTrimmed);
           const pad = width - gitFullWidth - statsTrimmedWidth - rightWidth;
           const dimPadding = pad > 0 ? theme.fg('dim', ' '.repeat(pad)) : '';
@@ -641,7 +637,7 @@ export function createFooterRenderer(
       }
       if (!statsLine) {
         const availStats = width - minPad;
-        const statsTrimmed = availStats > 0 ? clipRemaining(statsLeft, availStats) : '';
+        const statsTrimmed = fitStats(statsParts, statsLeft, availStats);
         statsLine = theme.fg('dim', statsTrimmed);
       }
 

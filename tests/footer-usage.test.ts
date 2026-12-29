@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { stripVTControlCharacters } from 'node:util';
 import assert from 'node:assert/strict';
 import { registerFooter, type createFooterRenderer } from '../extensions/footer.ts';
 
@@ -75,10 +76,30 @@ function setup() {
     ctx,
     emit,
     values,
-    render: () => footer.render(160)[0],
+    render: (width = 160) => footer.render(width)[0],
     dispose: () => footer.dispose(),
   };
 }
+
+test('narrow stats never turn a clipped cost or token count into a different number', (t) => {
+  const { render, emit, dispose } = setup();
+  t.after(dispose);
+  const message = assistant(12500, 64000);
+  message.usage.cost.total = 0.143;
+  message.usage.output = 889;
+  emit('message_update', { message });
+  const full = render(160);
+  assert.match(full, /\$0\.143/);
+  const stats = full.split('MCP')[0].trim().split(' ');
+  for (let width = 1; width <= 120; width++) {
+    const line = stripVTControlCharacters(render(width));
+    assert.ok(line.length <= width);
+    const parts = line.split('MCP')[0].trim().split(' ');
+    for (const part of parts)
+      if (part && !part.endsWith('…'))
+        assert.ok(stats.includes(part), `width ${width} cut ${part}`);
+  }
+});
 
 test('requesting only folder and model skips usage scans and still tracks live totals', (t) => {
   const { state, values, emit, dispose } = setup();
