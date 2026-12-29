@@ -1,3 +1,10 @@
+# [0.12.0](https://github.com/jwu/pi-powerline/compare/v0.11.5...v0.12.0) (2026-12-29)
+
+
+### Features
+
+* customize six statusline positions and preview four layouts ([560f96e](https://github.com/jwu/pi-powerline/commit/560f96e1c657ff2ffb6e5a5061ccb33aab6a6477))
+
 ## [0.11.5](https://github.com/jwu/pi-powerline/compare/v0.11.4...v0.11.5) (2026-12-26)
 
 

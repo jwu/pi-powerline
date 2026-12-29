@@ -1,6 +1,6 @@
 {
   "name": "pi-powerline",
-  "version": "0.11.5",
+  "version": "0.12.0",
   "description": "A customizable statusline for the Pi coding agent. Arrange 17 components around the prompt and footer, with four layouts to preview.",
   "homepage": "https://github.com/jwu/pi-powerline#readme",
   "repository": {
