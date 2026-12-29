@@ -1,7 +1,7 @@
 // Run from the repository root with `bun run bench` (Node 24).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,43 +9,7 @@ import { performance } from 'node:perf_hooks';
 import { stripVTControlCharacters as plain } from 'node:util';
 import { visibleWidth, truncateToWidth } from '@earendil-works/pi-tui';
 
-const customStyles = {
-  minimal: {
-    layout: {
-      top: { left: ['folder'], right: ['branch'] },
-      bottom: { left: [], right: [] },
-      footer: { left: ['input', 'output'], right: ['thinking'] },
-      componentSep: ' / ',
-      fill: ' ',
-      prompt: '>',
-    },
-  },
-  partial: {
-    layout: {
-      bottom: { left: ['mode', 'branch'], right: ['context', 'cost'] },
-      fill: '·',
-      componentSep: ' │ ',
-      borderColor: '#68b6ef',
-      promptColor: '#66c8ff',
-    },
-  },
-  custom: {
-    layout: {
-      top: {
-        left: [
-          { text: 'π', fg: '#13121b', bg: '#fa9581', padding: 1 },
-          { name: 'folder', fg: '#121022', bg: '#88e2cc', padding: 1 },
-        ],
-        right: ['provider', 'model'],
-      },
-      bottom: { left: ['session'], right: ['mode', 'thinking'] },
-      footer: { left: ['branch', 'input', 'output'], right: ['cacheHit', 'context'] },
-      sep: { left: '', right: '' },
-      componentSep: ' / ',
-      prompt: 'λ',
-    },
-  },
-};
+import { configFor, layouts } from './layouts.mjs';
 
 const base = process.env.BASE || 'v0.12.1';
 const width = Number(process.env.COLUMNS_BENCH || 140);
@@ -168,22 +132,8 @@ try {
     `${process.version} | ${width} cols | ${rounds} alternating pairs × ${frames} frames | median µs/frame`,
   );
   console.log(`layout   mode     ${base}  current  reduction     p50 old/new     p95 old/new`);
-  for (const name of [
-    'default',
-    'aurora',
-    'paper',
-    'ember',
-    'lagoon',
-    ...Object.keys(customStyles),
-  ]) {
-    writeFileSync(
-      join(agent, 'extensions/pi-powerline.json'),
-      name === 'default'
-        ? '{}'
-        : customStyles[name]
-          ? JSON.stringify(customStyles[name])
-          : readFileSync(`examples/${name}.json`),
-    );
+  for (const name of layouts) {
+    writeFileSync(join(agent, 'extensions/pi-powerline.json'), configFor(name));
     const pair = [await setup(old), await setup(process.cwd())];
     try {
       for (const w of [27, 31, 40, 80, width, 200]) {

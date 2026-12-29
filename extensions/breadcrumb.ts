@@ -8,6 +8,9 @@ import { basename } from 'node:path';
 import type { ExtensionContext, Theme } from '@earendil-works/pi-coding-agent';
 import { hasNerdFonts, hexFg, withIcon } from './utils.ts';
 
+const modelColor = hexFg('#d787af', '');
+const folderColor = hexFg('#00afaf', '');
+
 export const ICON_MODEL = '\uF4BC';
 export const ICON_FOLDER = '\uF115';
 export const SEP = '\uf054';
@@ -48,8 +51,10 @@ export function getBreadcrumbData(
 /** Render the "model→folder" breadcrumb info string. Optionally append ANSI reset. */
 export function renderBreadcrumbInfo(data: BreadcrumbData, theme: Theme, reset = false): string {
   const line =
-    hexFg('#d787af', data.modelText) +
+    modelColor +
+    data.modelText +
     theme.fg('dim', ` ${data.separator} `) +
-    hexFg('#00afaf', data.folderText);
+    folderColor +
+    data.folderText;
   return reset ? line + '\x1b[0m' : line;
 }

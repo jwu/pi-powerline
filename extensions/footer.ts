@@ -235,15 +235,13 @@ export function pickRightSide(
   segments: RightSegment[],
   budget: number,
 ): { width: number; text: string } {
-  const candidates: RightSegment[][] = [segments];
+  if (segments.length === 0) return { width: 0, text: '' };
+  const fullWidth = segmentsWidth(segments);
+  if (fullWidth <= budget) return { width: fullWidth, text: segmentsText(segments) };
   if (segments.some((s) => s.kind === 'mcp')) {
-    candidates.push(segments.filter((s) => s.kind !== 'mcp'));
-  }
-  candidates.push([]);
-
-  for (const candidate of candidates) {
-    const width = segmentsWidth(candidate);
-    if (width <= budget) return { width, text: segmentsText(candidate) };
+    const remaining = segments.filter((s) => s.kind !== 'mcp');
+    const width = segmentsWidth(remaining);
+    if (width <= budget) return { width, text: segmentsText(remaining) };
   }
   return { width: 0, text: '' };
 }
@@ -531,6 +529,7 @@ export function createFooterRenderer(
       clipped = { text, width, output };
       return output;
     }
+    const branchColor = hexFg('#5faf5f', '');
     function defaultLine(width: number, extensionStatuses: ReadonlyMap<string, string>) {
       const {
         totalInput,
@@ -544,7 +543,7 @@ export function createFooterRenderer(
       } = readMetrics(ctx, readUsage, usage);
       // ── git branch (leftmost, before stats) ──
       const branch = footerData.getGitBranch();
-      const gitSegment = branch ? hexFg('#5faf5f', withIcon(nerdFonts ? '' : '⎇', branch)) : '';
+      const gitSegment = branch ? branchColor + withIcon(nerdFonts ? '' : '⎇', branch) : '';
       const gitFull = gitSegment ? gitSegment + ' ' : '';
       const gitFullWidth = gitSegment ? visibleWidth(gitSegment) + 1 : 0;
 

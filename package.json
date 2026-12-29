@@ -38,6 +38,7 @@
   "license": "MIT",
   "scripts": {
     "test": "bun test",
+    "test:tui": "bun scripts/tui.mjs",
     "bench": "node --experimental-transform-types scripts/bench.mjs",
     "typecheck": "bun tsc --noEmit --ignoreDeprecations 6.0",
     "lint": "bun run format:check && bun run typecheck",
@@ -106,6 +107,7 @@
     "@semantic-release/github": "^12.0.6",
     "@semantic-release/npm": "^13.1.5",
     "@semantic-release/release-notes-generator": "^14.1.0",
+    "@xterm/headless": "^6.0.0",
     "prettier": "^3.8.3",
     "semantic-release": "^25.0.3",
     "simple-git-hooks": "^2.13.1",
