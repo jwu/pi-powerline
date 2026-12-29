@@ -8,6 +8,7 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from '@earendil-works/pi-coding-agent';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { getBreadcrumbData, renderBreadcrumbInfo } from './breadcrumb.ts';
+import { hasNerdFonts } from './utils.ts';
 import { readPowerlineSettings } from './settings.ts';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -17,6 +18,7 @@ import { readPowerlineSettings } from './settings.ts';
 let liveCtx: ExtensionContext | null = null;
 let liveTui: any = null;
 let widgetEnabled = false;
+let nerdFonts = hasNerdFonts();
 
 // ═══════════════════════════════════════════════════════════════════════════
 // widget renderer
@@ -32,7 +34,7 @@ function createWidgetRenderer() {
       invalidate() {},
       render(width: number): string[] {
         const ctx = liveCtx;
-        const data = getBreadcrumbData(ctx);
+        const data = getBreadcrumbData(ctx, nerdFonts);
         const line = renderBreadcrumbInfo(data, theme, true);
 
         const visLen = visibleWidth(line);
@@ -68,6 +70,7 @@ export function registerWidget(pi: ExtensionAPI) {
   pi.on('session_start', (_event, ctx) => {
     if (!ctx.hasUI) return;
     const s = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
+    nerdFonts = hasNerdFonts(s.nerdFonts);
     if (s.powerline && s.breadcrumb === 'top') {
       enable(ctx);
     }
@@ -76,6 +79,7 @@ export function registerWidget(pi: ExtensionAPI) {
   // re-evaluate on model switch (breadcrumb setting may have changed)
   pi.on('model_select', (_event, ctx) => {
     const s = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
+    nerdFonts = hasNerdFonts(s.nerdFonts);
     const show = s.powerline && s.breadcrumb === 'top';
     if (show && !widgetEnabled) {
       enable(ctx);
@@ -91,6 +95,7 @@ export function registerWidget(pi: ExtensionAPI) {
   pi.events.on('powerline_settings_changed', (ctx) => {
     const c = ctx as ExtensionContext;
     const s = readPowerlineSettings(c.cwd, c.isProjectTrusted?.() ?? true);
+    nerdFonts = hasNerdFonts(s.nerdFonts);
     const show = s.powerline && s.breadcrumb === 'top';
     if (show && !widgetEnabled) {
       enable(c);

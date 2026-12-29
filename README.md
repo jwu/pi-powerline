@@ -77,6 +77,7 @@ The original switches still work in Pi's `settings.json`. Within each scope, the
 | Setting | Values | Default | Effect |
 |---------|--------|---------|--------|
 | `powerline` | `true` / `false` | `true` | Master switch for all pi-powerline UI extensions |
+| `nerdFonts` | `"auto"` / `true` / `false` | `"auto"` | Use Nerd Font icons for the built-in breadcrumb and footer |
 | `breadcrumb` | `"hide"` / `"top"` / `"inner"` | `"inner"` | Breadcrumb placement |
 | `footer` | `true` / `false` | `true` | Enable custom footer |
 | `footer-mcp` | `true` / `false` | `true` | Fuse the pi-mcp status into the footer stats line |
@@ -132,21 +133,17 @@ Use a name like `"model"`, a styled object like `{ "name": "model", "icon": "✦
 
 ### Nerd Font icons
 
-pi-powerline uses Nerd Font icons when it can infer that the terminal supports them.
+To enable the built-in icons in PowerShell or any other shell, select a Nerd Font in your terminal profile. Set this in `~/.pi/agent/extensions/pi-powerline.json` (on Windows, `$HOME\.pi\agent\extensions\pi-powerline.json`) and run `/reload`.
 
-Detection order:
-
-1. `PI_NERD_FONTS=1` forces icons on
-2. `PI_NERD_FONTS=0` forces icons off
-3. `GHOSTTY_RESOURCES_DIR` enables icons for Ghostty
-4. `TERM_PROGRAM` or `TERM` containing `iterm`, `wezterm`, `kitty`, `ghostty`, or `alacritty` enables icons
-5. Otherwise icons are disabled and plain text fallbacks are used
-
-For SSH or terminals that cannot be detected reliably, set it explicitly:
-
-```bash
-export PI_NERD_FONTS=1
+```json
+{ "nerdFonts": true }
 ```
+
+Use `false` for plain fallbacks or `"auto"` to detect the terminal. Pi's existing `settings.json` also accepts this key. Explicit icons and separators in custom layouts remain literal. Try Paper for a layout without Nerd Font symbols.
+
+1. `PI_NERD_FONTS=1` or `PI_NERD_FONTS=0` overrides the files.
+2. A boolean `nerdFonts` setting overrides terminal detection.
+3. Auto mode recognizes Windows Terminal (`WT_SESSION`), Ghostty, Herdr, iTerm, WezTerm, Kitty and Alacritty. Other terminals use plain fallbacks. Detection cannot tell which font is installed.
 
 ### Footer MCP status
 

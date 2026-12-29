@@ -64,6 +64,23 @@ function setTaggedTheme() {
 /** Set module-level liveCtx + breadcrumbMode for breadcrumb embedding tests. */
 // ── basic rendering (plain theme, no color tags) ──
 
+test('cached clipping matches fresh editors across resizing and eviction', () => {
+  setPlainTheme();
+  const editor = makeEditor();
+  for (let i = 0; i < 150; i++) {
+    const input = `输入 🚀 ${i}`;
+    editor.setText(input);
+    const fresh = makeEditor();
+    fresh.setText(input);
+    assert.deepEqual(editor.render(30), fresh.render(30));
+  }
+  for (const width of [30, 12, 12, 27, 80, 30]) {
+    const fresh = makeEditor();
+    fresh.setText(editor.getText());
+    assert.deepEqual(editor.render(width), fresh.render(width));
+  }
+});
+
 test('empty editor renders prefix + borders at correct width', () => {
   setPlainTheme();
   const editor = makeEditor();

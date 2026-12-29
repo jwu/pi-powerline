@@ -8,24 +8,26 @@ import { basename } from 'node:path';
 import type { ExtensionContext, Theme } from '@earendil-works/pi-coding-agent';
 import { hasNerdFonts, hexFg, withIcon } from './utils.ts';
 
-const NERD = hasNerdFonts();
-
-export const ICON_MODEL = NERD ? '\uF4BC' : '';
-export const ICON_FOLDER = NERD ? '\uF115' : '';
-export const SEP = NERD ? '\uf054' : '/';
+export const ICON_MODEL = '\uF4BC';
+export const ICON_FOLDER = '\uF115';
+export const SEP = '\uf054';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // breadcrumb data
 // ═══════════════════════════════════════════════════════════════════════════
 
 export interface BreadcrumbData {
+  separator: string;
   modelName: string;
   folder: string;
   modelText: string; // icon + modelName
   folderText: string; // icon + folder
 }
 
-export function getBreadcrumbData(ctx: ExtensionContext | null): BreadcrumbData {
+export function getBreadcrumbData(
+  ctx: ExtensionContext | null,
+  nerdFonts = hasNerdFonts(),
+): BreadcrumbData {
   const cwd = ctx?.cwd ?? process.cwd();
   const folder = basename(cwd) || cwd;
   const modelName = ctx?.model?.name || ctx?.model?.id || 'no-model';
@@ -33,8 +35,9 @@ export function getBreadcrumbData(ctx: ExtensionContext | null): BreadcrumbData 
   return {
     modelName,
     folder,
-    modelText: withIcon(ICON_MODEL, modelName),
-    folderText: withIcon(ICON_FOLDER, folder),
+    separator: nerdFonts ? SEP : '/',
+    modelText: withIcon(nerdFonts ? ICON_MODEL : '', modelName),
+    folderText: withIcon(nerdFonts ? ICON_FOLDER : '', folder),
   };
 }
 
@@ -46,7 +49,7 @@ export function getBreadcrumbData(ctx: ExtensionContext | null): BreadcrumbData 
 export function renderBreadcrumbInfo(data: BreadcrumbData, theme: Theme, reset = false): string {
   const line =
     hexFg('#d787af', data.modelText) +
-    theme.fg('dim', ` ${SEP} `) +
+    theme.fg('dim', ` ${data.separator} `) +
     hexFg('#00afaf', data.folderText);
   return reset ? line + '\x1b[0m' : line;
 }

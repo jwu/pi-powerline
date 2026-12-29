@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hexFg, withIcon } from '../extensions/utils.ts';
-import { ICON_FOLDER, ICON_MODEL, renderBreadcrumbInfo, SEP } from '../extensions/breadcrumb.ts';
+import { hasNerdFonts, hexFg, withIcon } from '../extensions/utils.ts';
+import {
+  getBreadcrumbData,
+  ICON_FOLDER,
+  ICON_MODEL,
+  renderBreadcrumbInfo,
+  SEP,
+} from '../extensions/breadcrumb.ts';
 
 // ═══════════════════════════════════════════════════
 // withIcon
@@ -52,12 +58,7 @@ function makeTheme(): any {
 /** Render one line simulating the live render path (model → folder). */
 function renderWidgetLine(modelName: string, folder: string): string {
   const theme = makeTheme();
-  const data = {
-    modelName,
-    folder,
-    modelText: withIcon(ICON_MODEL, modelName),
-    folderText: withIcon(ICON_FOLDER, folder),
-  };
+  const data = getBreadcrumbData({ cwd: folder, model: { name: modelName } } as any, true);
   return renderBreadcrumbInfo(data, theme, true);
 }
 
@@ -97,6 +98,27 @@ test('widget render structure: model → sep → folder', () => {
 });
 
 // ═══════════════════════════════════════════════════
+// Nerd Font settings
+
+test('terminal detection honors environment, explicit preference and auto in order', () => {
+  assert.equal(hasNerdFonts(false, { PI_NERD_FONTS: '1' }), true);
+  assert.equal(hasNerdFonts(true, { PI_NERD_FONTS: '0' }), false);
+  assert.equal(hasNerdFonts(false, { WT_SESSION: 'test' }), false);
+  assert.equal(hasNerdFonts(true, {}), true);
+  assert.equal(hasNerdFonts('auto', { WT_SESSION: 'test' }), true);
+  assert.equal(hasNerdFonts('auto', { TERM_PROGRAM: 'WezTerm' }), true);
+  assert.equal(hasNerdFonts('auto', { SHELL: 'pwsh' }), false);
+});
+
+test('breadcrumb uses the selected icons and separator on each render', () => {
+  const ctx = { cwd: '/tmp/project', model: { name: 'model' } } as any;
+  const plain = getBreadcrumbData(ctx, false);
+  assert.equal(plain.modelText, 'model');
+  assert.equal(plain.folderText, 'project');
+  assert.ok(renderBreadcrumbInfo(plain, makeTheme()).includes('{dim} / {/}'));
+  assert.equal(getBreadcrumbData(ctx, true).modelText, ICON_MODEL + ' model');
+});
+
 // live state injection pattern
 // ═══════════════════════════════════════════════════
 

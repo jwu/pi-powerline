@@ -64,9 +64,6 @@ function formatTokens(count: number): string {
 // think level display
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ICON_THINK = hasNerdFonts() ? '' : '';
-const ICON_GIT = hasNerdFonts() ? '' : '⎇';
-
 const THINK_LABELS: Record<string, string> = {
   minimal: 'min',
   low: 'low',
@@ -455,6 +452,7 @@ export function createFooterRenderer(
   usage: FooterUsageState = { revision: 0 },
   source = createValues(ctx, pi, usage),
   layout?: LayoutConfig,
+  nerdFonts = hasNerdFonts(),
 ) {
   const { readUsage } = source;
   // Servers connect in the background, and render() runs several times a second.
@@ -492,7 +490,7 @@ export function createFooterRenderer(
       } = readMetrics(ctx, readUsage, usage);
       // ── git branch (leftmost, before stats) ──
       const branch = footerData.getGitBranch();
-      const gitSegment = branch ? hexFg('#5faf5f', withIcon(ICON_GIT, branch)) : '';
+      const gitSegment = branch ? hexFg('#5faf5f', withIcon(nerdFonts ? '' : '⎇', branch)) : '';
       const gitFull = gitSegment ? gitSegment + ' ' : '';
       const gitFullWidth = gitSegment ? visibleWidth(gitSegment) + 1 : 0;
 
@@ -552,7 +550,7 @@ export function createFooterRenderer(
       }
       const thinkingDisplay = getThinkingLevelDisplay(liveThinkLevel || 'off');
       if (ctx.model?.reasoning) {
-        const thinkPlain = withIcon(ICON_THINK, thinkingDisplay.label);
+        const thinkPlain = withIcon(nerdFonts ? '' : '', thinkingDisplay.label);
         rightSegments.push({
           kind: 'think',
           text: theme.fg(thinkingDisplay.color, thinkPlain),
@@ -640,7 +638,16 @@ export function registerFooter(pi: ExtensionAPI) {
     const settings = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
     showFooterMcp = settings['footer-mcp'];
     source = createValues(ctx, pi, usage);
-    ctx.ui.setFooter(createFooterRenderer(ctx, pi, usage, source, settings.layout));
+    ctx.ui.setFooter(
+      createFooterRenderer(
+        ctx,
+        pi,
+        usage,
+        source,
+        settings.layout,
+        hasNerdFonts(settings.nerdFonts),
+      ),
+    );
   }
 
   function disable(ctx: ExtensionContext) {

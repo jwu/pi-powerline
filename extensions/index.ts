@@ -165,6 +165,7 @@ export default function (pi: ExtensionAPI) {
           `layout: ${settings.layout ? JSON.stringify(settings.layout) : 'default'}`,
           `powerline: ${powerline ? 'on' : 'off'}`,
           `breadcrumb: ${breadcrumb}`,
+          `nerdFonts: ${settings.nerdFonts}`,
           `footer: ${footer ? 'on' : 'off'}`,
           `footer-mcp: ${settings['footer-mcp'] ? 'on' : 'off'}`,
           `header: ${header ? 'on' : 'off'}`,

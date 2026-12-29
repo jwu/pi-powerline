@@ -9,6 +9,7 @@ export type BreadcrumbMode = 'hide' | 'top' | 'inner';
 
 export interface PowerlineSettings {
   powerline: boolean;
+  nerdFonts: boolean | 'auto';
   breadcrumb: BreadcrumbMode;
   footer: boolean;
   'footer-mcp': boolean;
@@ -20,6 +21,7 @@ export interface PowerlineSettings {
 
 const DEFAULTS: PowerlineSettings = {
   powerline: true,
+  nerdFonts: 'auto',
   breadcrumb: 'inner',
   footer: true,
   'footer-mcp': true,
@@ -110,7 +112,8 @@ function applySettings(
   for (const key of SWITCHES) {
     if (typeof data[key] === 'boolean') settings[key] = data[key];
   }
-  const { breadcrumb, quietStartup, layout } = data;
+  const { breadcrumb, quietStartup, layout, nerdFonts } = data;
+  if (typeof nerdFonts === 'boolean' || nerdFonts === 'auto') settings.nerdFonts = nerdFonts;
   if (breadcrumb === 'inner' || breadcrumb === 'top' || breadcrumb === 'hide') {
     settings.breadcrumb = breadcrumb;
   }
@@ -165,7 +168,7 @@ export function writePowerlineSettings(
   if (!trusted) throw new Error('Powerline settings require a trusted project.');
   const path = powerlinePaths(cwd).project.config;
   const local = readSettingsFile(path, true);
-  for (const key of [...SWITCHES, 'breadcrumb', 'layout'] as const) {
+  for (const key of [...SWITCHES, 'breadcrumb', 'nerdFonts', 'layout'] as const) {
     if (Object.hasOwn(patch, key)) local[key] = patch[key];
   }
   mkdirSync(dirname(path), { recursive: true });

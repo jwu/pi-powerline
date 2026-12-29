@@ -41,6 +41,7 @@ function writeSettingsFile(dir: string, content: unknown): void {
 }
 
 const DEFAULT_SETTINGS = {
+  nerdFonts: 'auto',
   powerline: true,
   breadcrumb: 'inner',
   footer: true,
@@ -75,6 +76,20 @@ test('standalone keys override legacy keys within each trusted scope', () => {
     quietStartup: true,
   });
   assert.deepEqual(readPowerlineSettings(cwd, true), { ...DEFAULT_SETTINGS, footer: false });
+});
+
+test('Nerd Font preference supports trusted overrides, auto and invalid values', () => {
+  const agent = join(testHome!, 'agent');
+  process.env.PI_CODING_AGENT_DIR = agent;
+  const cwd = join(testHome!, 'project');
+  writeConfig(agent, { nerdFonts: true });
+  writeSettingsFile(cwd, { nerdFonts: false });
+  assert.equal(readPowerlineSettings(cwd, false).nerdFonts, true);
+  assert.equal(readPowerlineSettings(cwd).nerdFonts, false);
+  writeConfig(join(cwd, '.pi'), { nerdFonts: 'false' });
+  assert.equal(readPowerlineSettings(cwd).nerdFonts, false);
+  writePowerlineSetting(cwd, 'nerdFonts', 'auto');
+  assert.equal(readPowerlineSettings(cwd).nerdFonts, 'auto');
 });
 
 test('layout rows and separators inherit each side, and empty arrays clear a side', () => {
@@ -162,6 +177,7 @@ test('all values overridden', () => {
   const dir = mkdtempSync('pi-settings-test-');
   writeSettingsFile(dir, {
     powerline: false,
+    nerdFonts: true,
     breadcrumb: 'hide',
     footer: false,
     'footer-mcp': false,
@@ -172,6 +188,7 @@ test('all values overridden', () => {
 
   assert.deepEqual(readPowerlineSettings(dir), {
     powerline: false,
+    nerdFonts: true,
     breadcrumb: 'hide',
     footer: false,
     'footer-mcp': false,

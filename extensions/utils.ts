@@ -5,28 +5,21 @@
  */
 
 // ═══════════════════════════════════════════════════════════════════════════
-// nerd font detection (cached)
+// Nerd Font detection
 // ═══════════════════════════════════════════════════════════════════════════
 
-let _nerdCache: boolean | null = null;
-
-export function hasNerdFonts(): boolean {
-  if (_nerdCache !== null) return _nerdCache;
-
-  if (process.env.PI_NERD_FONTS === '1') return (_nerdCache = true);
-  if (process.env.PI_NERD_FONTS === '0') return (_nerdCache = false);
-  if (process.env.GHOSTTY_RESOURCES_DIR) return (_nerdCache = true);
-  // Herdr's terminal usually renders with a Nerd Font (see config-gpui.toml).
-  if (process.env.HERDR_ENV) return (_nerdCache = true);
-
-  const terminal = `${process.env.TERM_PROGRAM || ''} ${process.env.TERM || ''}`.toLowerCase();
-  if (
-    ['iterm', 'wezterm', 'kitty', 'ghostty', 'alacritty', 'herdr'].some((t) => terminal.includes(t))
-  ) {
-    return (_nerdCache = true);
-  }
-
-  return (_nerdCache = false);
+export function hasNerdFonts(
+  preference: boolean | 'auto' = 'auto',
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (env.PI_NERD_FONTS === '1') return true;
+  if (env.PI_NERD_FONTS === '0') return false;
+  if (typeof preference === 'boolean') return preference;
+  if (env.GHOSTTY_RESOURCES_DIR || env.HERDR_ENV || env.WT_SESSION) return true;
+  const terminal = `${env.TERM_PROGRAM || ''} ${env.TERM || ''}`.toLowerCase();
+  return ['iterm', 'wezterm', 'kitty', 'ghostty', 'alacritty', 'herdr'].some((t) =>
+    terminal.includes(t),
+  );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

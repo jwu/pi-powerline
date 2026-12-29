@@ -15,6 +15,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { getBreadcrumbData, renderBreadcrumbInfo } from './breadcrumb.ts';
 import { renderRow, editorGlyph, type LayoutConfig } from './layout.ts';
+import { hasNerdFonts } from './utils.ts';
 import { readPowerlineSettings } from './settings.ts';
 
 /** Pure transform: add > prompt prefix and borders to rendered editor lines. */
@@ -68,6 +69,7 @@ let liveCtx: ExtensionContext | null = null;
 let liveEditorTui: any = null;
 let breadcrumbMode: string = 'inner';
 let layout: LayoutConfig | undefined;
+let nerdFonts = hasNerdFonts();
 
 let currentTheme: Theme | null = null;
 
@@ -154,7 +156,7 @@ export class PromptPrefixEditor extends CustomEditor {
     if (!layout?.top && breadcrumbMode === 'inner') {
       const ctx = liveCtx;
       if (ctx && theme) {
-        const data = getBreadcrumbData(ctx);
+        const data = getBreadcrumbData(ctx, nerdFonts);
         const infoPart = renderBreadcrumbInfo(data, theme, false);
 
         const infoWidth = visibleWidth(infoPart);
@@ -209,6 +211,7 @@ export function registerEditor(pi: ExtensionAPI, getValues?: () => Record<string
   function refresh(ctx: ExtensionContext) {
     const s = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
     layout = s.layout;
+    nerdFonts = hasNerdFonts(s.nerdFonts);
     breadcrumbMode = s.breadcrumb;
     return s;
   }
