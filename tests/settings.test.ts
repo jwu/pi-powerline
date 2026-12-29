@@ -1,8 +1,15 @@
 import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readPowerlineSettings, readSettings } from '../extensions/settings.ts';
+import {
+  readPowerlineSettings,
+  readSettings,
+  writePowerlineSetting,
+  writePowerlineSettings,
+} from '../extensions/settings.ts';
+
+const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 
 // ── helpers ──
 
@@ -11,6 +18,7 @@ let testHome: string | undefined;
 
 beforeEach(() => {
   testHome = mkdtempSync('pi-settings-home-');
+  delete process.env.PI_CODING_AGENT_DIR;
   process.env.HOME = testHome;
 });
 
@@ -20,6 +28,8 @@ afterEach(() => {
   } else {
     process.env.HOME = originalHome;
   }
+  if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
   if (testHome) rmSync(testHome, { recursive: true, force: true });
   testHome = undefined;
 });
@@ -39,6 +49,82 @@ const DEFAULT_SETTINGS = {
   'header-info': true,
   quietStartup: false,
 } as const;
+
+// ── standalone configuration ──
+
+function writeConfig(dir: string, value: unknown) {
+  const path = join(dir, 'extensions', 'pi-powerline.json');
+  mkdirSync(join(dir, 'extensions'), { recursive: true });
+  writeFileSync(path, JSON.stringify(value));
+  return path;
+}
+
+test('standalone keys override legacy keys within each trusted scope', () => {
+  const agent = join(testHome!, 'custom-agent');
+  process.env.PI_CODING_AGENT_DIR = agent;
+  const cwd = join(testHome!, 'project');
+  writeConfig(agent, { footer: false, header: false, breadcrumb: 'top', quietStartup: false });
+  writeFileSync(join(agent, 'settings.json'), JSON.stringify({ footer: true, quietStartup: true }));
+  writeSettingsFile(cwd, { header: true, breadcrumb: 'hide', quietStartup: false });
+  writeConfig(join(cwd, '.pi'), { breadcrumb: 'inner', footer: 'invalid' });
+  assert.deepEqual(readPowerlineSettings(cwd, false), {
+    ...DEFAULT_SETTINGS,
+    footer: false,
+    header: false,
+    breadcrumb: 'top',
+    quietStartup: true,
+  });
+  assert.deepEqual(readPowerlineSettings(cwd, true), { ...DEFAULT_SETTINGS, footer: false });
+});
+
+test('layout rows and separators inherit each side, and empty arrays clear a side', () => {
+  const cwd = join(testHome!, 'project');
+  const layout = {
+    top: { left: ['cwd'], right: ['model'] },
+    footer: { left: ['branch'] },
+    sep: '|',
+    componentSep: { right: '/' },
+  };
+  writeConfig(join(testHome!, '.pi', 'agent'), { layout });
+  writeConfig(join(cwd, '.pi'), {
+    layout: {
+      top: { left: [], right: 3 },
+      footer: { right: [{ text: 'ok' }] },
+      sep: { left: '>' },
+      componentSep: { left: '+' },
+    },
+  });
+  assert.deepEqual(readPowerlineSettings(cwd, false).layout, layout);
+  assert.deepEqual(readPowerlineSettings(cwd).layout, {
+    top: { left: [], right: ['model'] },
+    footer: { left: ['branch'], right: [{ text: 'ok' }] },
+    sep: { left: '>', right: '|' },
+    componentSep: { left: '+', right: '/' },
+  });
+});
+
+test('writes preserve local config without copying legacy, global, or non-plugin keys', () => {
+  const cwd = join(testHome!, 'project');
+  writeConfig(join(testHome!, '.pi', 'agent'), { header: false });
+  writeSettingsFile(cwd, { theme: 'dark', powerline: false });
+  const path = writeConfig(join(cwd, '.pi'), { layout: { prompt: '>' } });
+  writePowerlineSetting(cwd, 'footer', false);
+  const patch = { breadcrumb: 'top', theme: 'blue', quietStartup: true } as const;
+  writePowerlineSettings(cwd, patch);
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {
+    layout: { prompt: '>' },
+    footer: false,
+    breadcrumb: 'top',
+  });
+  assert.deepEqual(readSettings(cwd), { theme: 'dark', powerline: false });
+  assert.throws(() => writePowerlineSetting(cwd, 'footer', true, false), /trusted/);
+  for (const bad of ['{broken', '[]', 'null']) {
+    writeFileSync(path, bad);
+    assert.equal(readPowerlineSettings(cwd).header, false);
+    assert.throws(() => writePowerlineSetting(cwd, 'footer', true));
+    assert.equal(readFileSync(path, 'utf8'), bad);
+  }
+});
 
 // ── defaults ──
 

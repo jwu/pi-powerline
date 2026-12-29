@@ -577,7 +577,7 @@ function getExtensionItems(cwd: string, home = getHomeDir()): string[] {
 
 function shouldShowHeaderInfo(ctx: ExtensionContext, reason: SessionStartEvent['reason']): boolean {
   if (reason !== 'startup' && reason !== 'reload') return false;
-  const settings = readPowerlineSettings(ctx.cwd);
+  const settings = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
   return settings.quietStartup && settings['header-info'];
 }
 
@@ -659,7 +659,7 @@ export function registerHeader(pi: ExtensionAPI) {
     const commands = typeof pi.getCommands === 'function' ? pi.getCommands() : [];
     contextItems = discoverContextItems(ctx.cwd);
     skillItems = getCommandNames(commands, 'skill');
-    const s = readPowerlineSettings(ctx.cwd);
+    const s = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
     if (s.powerline && s.header) {
       enable(ctx, event.reason);
     }
@@ -678,7 +678,7 @@ export function registerHeader(pi: ExtensionAPI) {
 
   // re-evaluate on model switch
   pi.on('model_select', (_event, ctx) => {
-    const s = readPowerlineSettings(ctx.cwd);
+    const s = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
     const show = s.powerline && s.header;
     if (show && !headerEnabled) {
       enable(ctx);
@@ -690,7 +690,7 @@ export function registerHeader(pi: ExtensionAPI) {
   // re-evaluate on /powerline command (settings changed)
   pi.events.on('powerline_settings_changed', (ctx) => {
     const c = ctx as ExtensionContext;
-    const s = readPowerlineSettings(c.cwd);
+    const s = readPowerlineSettings(c.cwd, c.isProjectTrusted?.() ?? true);
     const show = s.powerline && s.header;
     if (show && !headerEnabled) {
       enable(c);

@@ -21,6 +21,8 @@ import type { AssistantMessage } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { hasNerdFonts, hexFg, withIcon } from './utils.ts';
+import { getBreadcrumbData } from './breadcrumb.ts';
+import { renderRow, type LayoutConfig } from './layout.ts';
 import { readPowerlineSettings } from './settings.ts';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -351,13 +353,110 @@ export function watchToolCount(
   return () => clearInterval(timer);
 }
 
+function readMetrics(
+  ctx: ExtensionContext,
+  readUsage: ReturnType<typeof createUsageReader>,
+  usage: FooterUsageState,
+) {
+  const { totals, latest, context } = readUsage();
+  // Streaming updates replace the previous partial usage and never mutate cached totals.
+  const live = usage.live;
+  const latestUsage = live ?? latest;
+  const totalInput = totals.input + (live?.input ?? 0);
+  const totalOutput = totals.output + (live?.output ?? 0);
+  const totalCacheRead = totals.cacheRead + (live?.cacheRead ?? 0);
+  const totalCacheWrite = totals.cacheWrite + (live?.cacheWrite ?? 0);
+  const totalCost = totals.cost + (live?.cost.total ?? 0);
+
+  // Explicit null tokens mean context is unknown after compaction.
+  const contextTokens = live ? getUsageTokenTotal(live) : (context?.tokens ?? null);
+  const contextWindow = context?.contextWindow ?? ctx.model?.contextWindow ?? 0;
+  const contextPercent =
+    contextTokens !== null && contextWindow > 0
+      ? ((contextTokens / contextWindow) * 100).toFixed(1)
+      : '?';
+
+  const contextPercentNum =
+    contextTokens !== null && contextWindow > 0 ? (contextTokens / contextWindow) * 100 : 0;
+  const contextPercentDisplay =
+    contextPercent === '?'
+      ? `?/${formatTokens(contextWindow)}`
+      : `${contextPercent}%/${formatTokens(contextWindow)}${autoCompactEnabled ? ' (auto)' : ''}`;
+
+  return {
+    totalInput,
+    totalOutput,
+    totalCacheRead,
+    totalCacheWrite,
+    totalCost,
+    latestUsage,
+    contextPercentNum,
+    contextPercentDisplay,
+    contextPercent,
+    contextWindow,
+  };
+}
+
+function createValues(ctx: ExtensionContext, pi: ExtensionAPI, usage: FooterUsageState) {
+  const readUsage = createUsageReader(ctx, usage);
+  let data:
+    | { getGitBranch(): string | null; getExtensionStatuses(): ReadonlyMap<string, string> }
+    | undefined;
+  let mcp: (() => string | undefined) | undefined;
+  return {
+    readUsage,
+    attach(source: typeof data, getMcp?: typeof mcp) {
+      data = source;
+      mcp = getMcp;
+    },
+    values(): Record<string, string> {
+      const { modelName, folder } = getBreadcrumbData(ctx);
+      const {
+        totalInput,
+        totalOutput,
+        totalCacheRead,
+        totalCacheWrite,
+        totalCost,
+        latestUsage,
+        contextPercent,
+        contextPercentNum,
+        contextWindow,
+      } = readMetrics(ctx, readUsage, usage);
+      const hit = latestUsage && getCacheHitRate(latestUsage);
+      const cells = Math.min(10, Math.max(0, Math.round(contextPercentNum / 10)));
+      return {
+        mode: ctx.ui.getEditorText?.().trimStart().startsWith('!') ? 'BASH' : 'INSERT',
+        model: modelName,
+        folder,
+        cwd: ctx.cwd,
+        provider: ctx.model?.provider ?? '',
+        session: pi.getSessionName?.() ?? '',
+        branch: data?.getGitBranch() ?? '',
+        thinking: ctx.model?.reasoning ? pi.getThinkingLevel() : '',
+        context:
+          (contextPercent === '?' ? '?' : contextPercent + '%') + '/' + formatTokens(contextWindow),
+        bar: contextPercent === '?' ? '' : '█'.repeat(cells) + '░'.repeat(10 - cells),
+        input: totalInput ? '↑' + formatTokens(totalInput) : '',
+        output: totalOutput ? '↓' + formatTokens(totalOutput) : '',
+        cacheRead: totalCacheRead ? 'R' + formatTokens(totalCacheRead) : '',
+        cacheWrite: totalCacheWrite ? 'W' + formatTokens(totalCacheWrite) : '',
+        cacheHit: hit === undefined ? '' : 'CH' + hit.toFixed(1) + '%',
+        cost: totalCost || isSubscriptionAuth(ctx) ? '$' + totalCost.toFixed(3) : '',
+        mcp: data?.getExtensionStatuses().get('mcp') || mcp?.() || '',
+      };
+    },
+  };
+}
+
 /** Build the footer factory; exported for tests. */
 export function createFooterRenderer(
   ctx: ExtensionContext,
   pi: ExtensionAPI,
   usage: FooterUsageState = { revision: 0 },
+  source = createValues(ctx, pi, usage),
+  layout?: LayoutConfig,
 ) {
-  const readUsage = createUsageReader(ctx, usage);
+  const { readUsage } = source;
   // Servers connect in the background, and render() runs several times a second.
   let builtinMcp: { at: number; value: string | undefined } | null = null;
 
@@ -376,144 +475,140 @@ export function createFooterRenderer(
 
   return (tui: any, theme: any, footerData: any) => {
     liveTui = tui;
+    source.attach(footerData, builtinMcpStatus);
     const unsubBranch = footerData.onBranchChange(() => tui.requestRender());
     const unwatchTools = watchToolCount(pi, tui);
+
+    function defaultLine(width: number, extensionStatuses: ReadonlyMap<string, string>) {
+      const {
+        totalInput,
+        totalOutput,
+        totalCacheRead,
+        totalCacheWrite,
+        totalCost,
+        latestUsage,
+        contextPercentNum,
+        contextPercentDisplay,
+      } = readMetrics(ctx, readUsage, usage);
+      // ── git branch (leftmost, before stats) ──
+      const branch = footerData.getGitBranch();
+      const gitSegment = branch ? hexFg('#5faf5f', withIcon(ICON_GIT, branch)) : '';
+      const gitFull = gitSegment ? gitSegment + ' ' : '';
+      const gitFullWidth = gitSegment ? visibleWidth(gitSegment) + 1 : 0;
+
+      // ── stats + model ──
+      const statsParts: string[] = [];
+
+      // context % with threshold coloring (always first)
+      let contextPercentStr: string;
+      if (contextPercentNum > 90) {
+        contextPercentStr = theme.fg('error', contextPercentDisplay);
+      } else if (contextPercentNum > 70) {
+        contextPercentStr = theme.fg('warning', contextPercentDisplay);
+      } else {
+        contextPercentStr = contextPercentDisplay;
+      }
+      statsParts.push(contextPercentStr);
+
+      if (totalInput) statsParts.push(`↑${formatTokens(totalInput)}`);
+      if (totalOutput) statsParts.push(`↓${formatTokens(totalOutput)}`);
+      if (totalCacheRead) statsParts.push(`R${formatTokens(totalCacheRead)}`);
+      if (totalCacheWrite) statsParts.push(`W${formatTokens(totalCacheWrite)}`);
+      const latestCacheHitRate = latestUsage ? getCacheHitRate(latestUsage) : undefined;
+      if ((totalCacheRead > 0 || totalCacheWrite > 0) && latestCacheHitRate !== undefined) {
+        statsParts.push(`CH${latestCacheHitRate.toFixed(1)}%`);
+      }
+
+      const usingSubscription = isSubscriptionAuth(ctx);
+      if (totalCost || usingSubscription) {
+        const costStr = `$${totalCost.toFixed(3)}${usingSubscription ? ' (sub)' : ''}`;
+        statsParts.push(costStr);
+      }
+
+      let statsLeft = statsParts.join(' ');
+      let statsLeftWidth = visibleWidth(statsLeft);
+      if (statsLeftWidth > width) {
+        statsLeft = truncateToWidth(statsLeft, width, '...');
+        statsLeftWidth = visibleWidth(statsLeft);
+      }
+
+      // ── right side: MCP status (optional) + think level ──
+
+      let mcpStatus = '';
+      if (showFooterMcp) {
+        const published = extensionStatuses.get('mcp');
+        if (published) {
+          // Already styled by whoever published it (pi-mcp-adapter used the accent colour).
+          mcpStatus = sanitizeStatusText(published);
+        } else {
+          const builtin = builtinMcpStatus();
+          if (builtin) mcpStatus = theme.fg('accent', builtin);
+        }
+      }
+
+      const rightSegments: RightSegment[] = [];
+      if (mcpStatus) {
+        rightSegments.push({ kind: 'mcp', text: mcpStatus, width: visibleWidth(mcpStatus) });
+      }
+      const thinkingDisplay = getThinkingLevelDisplay(liveThinkLevel || 'off');
+      if (ctx.model?.reasoning) {
+        const thinkPlain = withIcon(ICON_THINK, thinkingDisplay.label);
+        rightSegments.push({
+          kind: 'think',
+          text: theme.fg(thinkingDisplay.color, thinkPlain),
+          width: visibleWidth(thinkPlain),
+        });
+      }
+
+      const minPad = 2;
+
+      const dimLeft = theme.fg('dim', statsLeft);
+
+      // ── stats line layout: git + stats (dim) + padding (dim) + right segments ──
+      // When space runs out: trim stats first, then drop MCP, then drop the think level.
+      const rightSide = pickRightSide(rightSegments, width - gitFullWidth - minPad);
+      const rightWidth = rightSide.width;
+      const coloredRight = rightSide.text;
+
+      let statsLine = '';
+      if (gitFullWidth + minPad + rightWidth <= width) {
+        if (gitFullWidth + statsLeftWidth + minPad + rightWidth <= width) {
+          const pad = width - gitFullWidth - statsLeftWidth - rightWidth;
+          const dimPadding = pad > 0 ? theme.fg('dim', ' '.repeat(pad)) : '';
+          statsLine = gitFull + dimLeft + dimPadding + coloredRight;
+        } else {
+          const availStats = width - gitFullWidth - minPad - rightWidth;
+          const statsTrimmed = availStats > 0 ? truncateToWidth(statsLeft, availStats, '') : '';
+          const statsTrimmedWidth = visibleWidth(statsTrimmed);
+          const pad = width - gitFullWidth - statsTrimmedWidth - rightWidth;
+          const dimPadding = pad > 0 ? theme.fg('dim', ' '.repeat(pad)) : '';
+          statsLine = gitFull + theme.fg('dim', statsTrimmed) + dimPadding + coloredRight;
+        }
+      }
+      if (!statsLine) {
+        const availStats = width - minPad;
+        const statsTrimmed = availStats > 0 ? truncateToWidth(statsLeft, availStats, '') : '';
+        statsLine = theme.fg('dim', statsTrimmed);
+      }
+
+      return statsLine;
+    }
 
     return {
       dispose() {
         liveTui = null;
+        source.attach(undefined);
         unwatchTools();
         unsubBranch();
       },
       invalidate() {},
       render(width: number): string[] {
-        const { totals, latest, context } = readUsage();
-        // Streaming updates replace the previous partial usage and never mutate cached totals.
-        const live = usage.live;
-        const latestUsage = live ?? latest;
-        const totalInput = totals.input + (live?.input ?? 0);
-        const totalOutput = totals.output + (live?.output ?? 0);
-        const totalCacheRead = totals.cacheRead + (live?.cacheRead ?? 0);
-        const totalCacheWrite = totals.cacheWrite + (live?.cacheWrite ?? 0);
-        const totalCost = totals.cost + (live?.cost.total ?? 0);
-
-        // Explicit null tokens mean context is unknown after compaction.
-        const contextTokens = live ? getUsageTokenTotal(live) : (context?.tokens ?? null);
-        const contextWindow = context?.contextWindow ?? ctx.model?.contextWindow ?? 0;
-        const contextPercent =
-          contextTokens !== null && contextWindow > 0
-            ? ((contextTokens / contextWindow) * 100).toFixed(1)
-            : '?';
-
-        // ── git branch (leftmost, before stats) ──
-        const branch = footerData.getGitBranch();
-        const gitSegment = branch ? hexFg('#5faf5f', withIcon(ICON_GIT, branch)) : '';
-        const gitFull = gitSegment ? gitSegment + ' ' : '';
-        const gitFullWidth = gitSegment ? visibleWidth(gitSegment) + 1 : 0;
-
-        // ── stats + model ──
-        const statsParts: string[] = [];
-
-        // context % with threshold coloring (always first)
-        const contextPercentNum =
-          contextTokens !== null && contextWindow > 0 ? (contextTokens / contextWindow) * 100 : 0;
-        const contextPercentDisplay =
-          contextPercent === '?'
-            ? `?/${formatTokens(contextWindow)}`
-            : `${contextPercent}%/${formatTokens(contextWindow)}${autoCompactEnabled ? ' (auto)' : ''}`;
-        let contextPercentStr: string;
-        if (contextPercentNum > 90) {
-          contextPercentStr = theme.fg('error', contextPercentDisplay);
-        } else if (contextPercentNum > 70) {
-          contextPercentStr = theme.fg('warning', contextPercentDisplay);
-        } else {
-          contextPercentStr = contextPercentDisplay;
-        }
-        statsParts.push(contextPercentStr);
-
-        if (totalInput) statsParts.push(`↑${formatTokens(totalInput)}`);
-        if (totalOutput) statsParts.push(`↓${formatTokens(totalOutput)}`);
-        if (totalCacheRead) statsParts.push(`R${formatTokens(totalCacheRead)}`);
-        if (totalCacheWrite) statsParts.push(`W${formatTokens(totalCacheWrite)}`);
-        const latestCacheHitRate = latestUsage ? getCacheHitRate(latestUsage) : undefined;
-        if ((totalCacheRead > 0 || totalCacheWrite > 0) && latestCacheHitRate !== undefined) {
-          statsParts.push(`CH${latestCacheHitRate.toFixed(1)}%`);
-        }
-
-        const usingSubscription = isSubscriptionAuth(ctx);
-        if (totalCost || usingSubscription) {
-          const costStr = `$${totalCost.toFixed(3)}${usingSubscription ? ' (sub)' : ''}`;
-          statsParts.push(costStr);
-        }
-
-        let statsLeft = statsParts.join(' ');
-        let statsLeftWidth = visibleWidth(statsLeft);
-        if (statsLeftWidth > width) {
-          statsLeft = truncateToWidth(statsLeft, width, '...');
-          statsLeftWidth = visibleWidth(statsLeft);
-        }
-
-        // ── right side: MCP status (optional) + think level ──
         const extensionStatuses = footerData.getExtensionStatuses() as Map<string, string>;
-        let mcpStatus = '';
-        if (showFooterMcp) {
-          const published = extensionStatuses.get('mcp');
-          if (published) {
-            // Already styled by whoever published it (pi-mcp-adapter used the accent colour).
-            mcpStatus = sanitizeStatusText(published);
-          } else {
-            const builtin = builtinMcpStatus();
-            if (builtin) mcpStatus = theme.fg('accent', builtin);
-          }
-        }
-
-        const rightSegments: RightSegment[] = [];
-        if (mcpStatus) {
-          rightSegments.push({ kind: 'mcp', text: mcpStatus, width: visibleWidth(mcpStatus) });
-        }
-        const thinkingDisplay = getThinkingLevelDisplay(liveThinkLevel || 'off');
-        if (ctx.model?.reasoning) {
-          const thinkPlain = withIcon(ICON_THINK, thinkingDisplay.label);
-          rightSegments.push({
-            kind: 'think',
-            text: theme.fg(thinkingDisplay.color, thinkPlain),
-            width: visibleWidth(thinkPlain),
-          });
-        }
-
-        const minPad = 2;
-
-        const dimLeft = theme.fg('dim', statsLeft);
-
-        // ── stats line layout: git + stats (dim) + padding (dim) + right segments ──
-        // When space runs out: trim stats first, then drop MCP, then drop the think level.
-        const rightSide = pickRightSide(rightSegments, width - gitFullWidth - minPad);
-        const rightWidth = rightSide.width;
-        const coloredRight = rightSide.text;
-
-        let statsLine = '';
-        if (gitFullWidth + minPad + rightWidth <= width) {
-          if (gitFullWidth + statsLeftWidth + minPad + rightWidth <= width) {
-            const pad = width - gitFullWidth - statsLeftWidth - rightWidth;
-            const dimPadding = pad > 0 ? theme.fg('dim', ' '.repeat(pad)) : '';
-            statsLine = gitFull + dimLeft + dimPadding + coloredRight;
-          } else {
-            const availStats = width - gitFullWidth - minPad - rightWidth;
-            const statsTrimmed = availStats > 0 ? truncateToWidth(statsLeft, availStats, '') : '';
-            const statsTrimmedWidth = visibleWidth(statsTrimmed);
-            const pad = width - gitFullWidth - statsTrimmedWidth - rightWidth;
-            const dimPadding = pad > 0 ? theme.fg('dim', ' '.repeat(pad)) : '';
-            statsLine = gitFull + theme.fg('dim', statsTrimmed) + dimPadding + coloredRight;
-          }
-        }
-        if (!statsLine) {
-          const availStats = width - minPad;
-          const statsTrimmed = availStats > 0 ? truncateToWidth(statsLeft, availStats, '') : '';
-          statsLine = theme.fg('dim', statsTrimmed);
-        }
-
-        const lines = [statsLine];
-
+        const lines = [
+          layout?.footer
+            ? renderRow('footer', width, layout, source.values())
+            : defaultLine(width, extensionStatuses),
+        ];
         // ── line 3: extension statuses ("mcp" moves to the stats line when enabled) ──
         const remainingStatuses = Array.from(extensionStatuses.entries())
           .filter(([key]) => !(showFooterMcp && key === 'mcp'))
@@ -537,12 +632,15 @@ export function createFooterRenderer(
 export function registerFooter(pi: ExtensionAPI) {
   let enabled = false;
   const usage: FooterUsageState = { revision: 0 };
+  let source: ReturnType<typeof createValues> | undefined;
 
   function enable(ctx: ExtensionContext) {
     enabled = true;
     liveThinkLevel = pi.getThinkingLevel();
-    showFooterMcp = readPowerlineSettings(ctx.cwd)['footer-mcp'];
-    ctx.ui.setFooter(createFooterRenderer(ctx, pi, usage));
+    const settings = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
+    showFooterMcp = settings['footer-mcp'];
+    source = createValues(ctx, pi, usage);
+    ctx.ui.setFooter(createFooterRenderer(ctx, pi, usage, source, settings.layout));
   }
 
   function disable(ctx: ExtensionContext) {
@@ -555,12 +653,14 @@ export function registerFooter(pi: ExtensionAPI) {
   // enable on session start if powerline master switch + footer setting are both on
   pi.on('session_start', (_event, ctx) => {
     usage.live = undefined;
-    autoCompactEnabled = readAutoCompactEnabled(ctx.cwd);
-    const s = readPowerlineSettings(ctx.cwd);
+    autoCompactEnabled =
+      ctx.isProjectTrusted?.() === false ? true : readAutoCompactEnabled(ctx.cwd);
+    const s = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
     if (s.powerline && s.footer) {
       enable(ctx);
-    } else if (enabled) {
-      disable(ctx);
+    } else {
+      if (enabled) disable(ctx);
+      source = createValues(ctx, pi, usage);
     }
   });
 
@@ -573,7 +673,7 @@ export function registerFooter(pi: ExtensionAPI) {
 
   // model switch may affect reasoning support / provider count
   pi.on('model_select', (_event, ctx) => {
-    const s = readPowerlineSettings(ctx.cwd);
+    const s = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
     const show = s.powerline && s.footer;
     if (show && !enabled) {
       enable(ctx);
@@ -588,15 +688,14 @@ export function registerFooter(pi: ExtensionAPI) {
   // re-evaluate on /powerline command (settings changed)
   pi.events.on('powerline_settings_changed', (ctx) => {
     const c = ctx as ExtensionContext;
-    const s = readPowerlineSettings(c.cwd);
+    const s = readPowerlineSettings(c.cwd, c.isProjectTrusted?.() ?? true);
     const show = s.powerline && s.footer;
     if (show && !enabled) {
       enable(c);
     } else if (!show && enabled) {
       disable(c);
     } else if (enabled) {
-      showFooterMcp = s['footer-mcp'];
-      liveTui?.requestRender();
+      enable(c);
     }
   });
 
@@ -611,7 +710,7 @@ export function registerFooter(pi: ExtensionAPI) {
   pi.on('session_compact', resetUsage);
 
   pi.on('message_update', (event) => {
-    if (!enabled || !isSessionAssistantMessage(event.message)) return;
+    if (!isSessionAssistantMessage(event.message)) return;
     usage.live = event.message.usage;
     liveTui?.requestRender();
   });
@@ -627,4 +726,5 @@ export function registerFooter(pi: ExtensionAPI) {
       liveTui?.requestRender();
     }
   });
+  return () => source?.values() ?? {};
 }

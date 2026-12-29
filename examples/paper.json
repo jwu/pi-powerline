@@ -1,0 +1,55 @@
+{
+  "layout": {
+    "top": {
+      "left": [
+        {
+          "name": "folder",
+          "fg": "#067266",
+          "bold": true
+        },
+        {
+          "name": "branch",
+          "fg": "#255c8c"
+        }
+      ],
+      "right": [
+        {
+          "name": "model",
+          "fg": "#255c8c",
+          "bold": true
+        }
+      ]
+    },
+    "bottom": { "left": [], "right": [] },
+    "footer": {
+      "left": [
+        {
+          "name": "context",
+          "fg": "#067266"
+        },
+        {
+          "name": "input",
+          "fg": "#255c8c"
+        },
+        {
+          "name": "output",
+          "fg": "#255c8c"
+        }
+      ],
+      "right": [
+        {
+          "name": "thinking",
+          "fg": "#964628"
+        },
+        {
+          "name": "cost",
+          "fg": "#703d71"
+        }
+      ]
+    },
+    "componentSep": " / ",
+    "fill": " ",
+    "prompt": ">",
+    "promptColor": "#067266"
+  }
+}

@@ -1,7 +1,9 @@
-// shared settings read/write helpers for pi-powerline
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { getAgentDir } from '@earendil-works/pi-coding-agent';
+import type { LayoutConfig } from './layout.ts';
 
 export type BreadcrumbMode = 'hide' | 'top' | 'inner';
 
@@ -13,6 +15,7 @@ export interface PowerlineSettings {
   header: boolean;
   'header-info': boolean;
   quietStartup: boolean;
+  layout?: LayoutConfig;
 }
 
 const DEFAULTS: PowerlineSettings = {
@@ -25,72 +28,152 @@ const DEFAULTS: PowerlineSettings = {
   quietStartup: false,
 };
 
-function getSettingsPath(): string {
-  return join(process.env.HOME ?? homedir(), '.pi', 'agent', 'settings.json');
+function scopePaths(dir: string) {
+  return {
+    legacy: join(dir, 'settings.json'),
+    config: join(dir, 'extensions', 'pi-powerline.json'),
+  };
 }
 
-function getProjectSettingsPath(cwd: string): string {
-  return join(cwd, '.pi', 'settings.json');
+export function powerlinePaths(cwd: string) {
+  const agentDir = process.env.PI_CODING_AGENT_DIR
+    ? getAgentDir()
+    : join(process.env.HOME ?? homedir(), '.pi', 'agent');
+  return { global: scopePaths(agentDir), project: scopePaths(join(cwd, '.pi')) };
 }
 
-function readSettingsFile(settingsPath: string): Record<string, unknown> {
-  if (!existsSync(settingsPath)) return {};
+function isObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readSettingsFile(path: string, forUpdate = false): Record<string, unknown> {
   try {
-    const value = JSON.parse(readFileSync(settingsPath, 'utf-8'));
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
-  } catch {
+    const value = JSON.parse(readFileSync(path, 'utf8'));
+    if (!isObject(value)) throw new Error(`Expected a JSON object in ${path}`);
+    return value;
+  } catch (error) {
+    if (forUpdate && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return {};
   }
 }
 
-export function readSettings(cwd: string = process.cwd()): Record<string, unknown> {
+export function readSettings(cwd: string = process.cwd(), trusted = true): Record<string, unknown> {
+  const { global, project } = powerlinePaths(cwd);
   return {
-    ...readSettingsFile(getSettingsPath()),
-    ...readSettingsFile(getProjectSettingsPath(cwd)),
+    ...readSettingsFile(global.legacy),
+    ...(trusted ? readSettingsFile(project.legacy) : {}),
   };
 }
 
-function writeSettings(cwd: string, settings: Record<string, unknown>): void {
-  const settingsDir = join(cwd, '.pi');
-  if (!existsSync(settingsDir)) mkdirSync(settingsDir, { recursive: true });
-  writeFileSync(getProjectSettingsPath(cwd), JSON.stringify(settings, null, 2) + '\n');
-}
-
-/** Read powerline settings, validating and applying defaults. */
-export function readPowerlineSettings(cwd: string): PowerlineSettings {
-  const s = readSettings(cwd);
-  return {
-    powerline: typeof s.powerline === 'boolean' ? s.powerline : DEFAULTS.powerline,
-    breadcrumb: (['hide', 'top', 'inner'].includes(s.breadcrumb as string)
-      ? s.breadcrumb
-      : DEFAULTS.breadcrumb) as BreadcrumbMode,
-    footer: typeof s.footer === 'boolean' ? s.footer : DEFAULTS.footer,
-    'footer-mcp': typeof s['footer-mcp'] === 'boolean' ? s['footer-mcp'] : DEFAULTS['footer-mcp'],
-    header: typeof s.header === 'boolean' ? s.header : DEFAULTS.header,
-    'header-info':
-      typeof s['header-info'] === 'boolean' ? s['header-info'] : DEFAULTS['header-info'],
-    quietStartup: typeof s.quietStartup === 'boolean' ? s.quietStartup : DEFAULTS.quietStartup,
-  };
-}
-
-/** Write a single powerline setting key, preserving other settings.json keys. */
-export function writePowerlineSetting(
-  cwd: string,
-  key: keyof PowerlineSettings,
-  value: string | boolean,
-): void {
-  const s = readSettings(cwd);
-  s[key] = value;
-  writeSettings(cwd, s);
-}
-
-/** Write multiple powerline settings at once, preserving other keys. */
-export function writePowerlineSettings(cwd: string, patch: Partial<PowerlineSettings>): void {
-  const s = readSettings(cwd);
-  for (const [k, v] of Object.entries(patch)) {
-    s[k] = v;
+function mergeLayout(previous: LayoutConfig = {}, patch: Record<string, unknown>): LayoutConfig {
+  const layout = { ...previous };
+  for (const key of [
+    'sep',
+    'componentSep',
+    'fill',
+    'prompt',
+    'borderColor',
+    'promptColor',
+  ] as const) {
+    if (typeof patch[key] === 'string') layout[key] = patch[key];
   }
-  writeSettings(cwd, s);
+  for (const key of ['sep', 'componentSep'] as const) {
+    const separator = patch[key];
+    if (!isObject(separator)) continue;
+    const inherited = previous[key];
+    let merged =
+      typeof inherited === 'string' ? { left: inherited, right: inherited } : { ...inherited };
+    for (const side of ['left', 'right'] as const) {
+      if (typeof separator[side] === 'string') {
+        merged[side] = separator[side];
+        layout[key] = merged;
+      }
+    }
+  }
+  for (const key of ['top', 'bottom', 'footer'] as const) {
+    const row = patch[key];
+    if (!isObject(row)) continue;
+    for (const side of ['left', 'right'] as const) {
+      if (Array.isArray(row[side])) layout[key] = { ...layout[key], [side]: row[side] };
+    }
+  }
+  return layout;
+}
+
+const SWITCHES = ['powerline', 'footer', 'footer-mcp', 'header', 'header-info'] as const;
+
+function applySettings(
+  settings: PowerlineSettings,
+  data: Record<string, unknown>,
+  legacy: boolean,
+) {
+  for (const key of SWITCHES) {
+    if (typeof data[key] === 'boolean') settings[key] = data[key];
+  }
+  const { breadcrumb, quietStartup, layout } = data;
+  if (breadcrumb === 'inner' || breadcrumb === 'top' || breadcrumb === 'hide') {
+    settings.breadcrumb = breadcrumb;
+  }
+  // quietStartup belongs to Pi. A generic layout key in Pi settings is unrelated.
+  if (legacy && typeof quietStartup === 'boolean') settings.quietStartup = quietStartup;
+  if (!legacy && isObject(layout)) {
+    const merged = mergeLayout(settings.layout, layout);
+    if (Object.keys(merged).length) settings.layout = merged;
+  }
+}
+
+export const previews = ['aurora', 'paper', 'ember', 'lagoon', 'off'] as const;
+let preview: LayoutConfig | undefined;
+
+/** Preview a bundled example without touching either configuration file. */
+export function previewLayout(name: string) {
+  if (!previews.some((item) => item === name)) throw new Error('Unknown preview');
+  preview =
+    name === 'off'
+      ? undefined
+      : JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'))
+          .layout;
+}
+
+export function readPowerlineSettings(cwd: string, trusted = true): PowerlineSettings {
+  const { global, project } = powerlinePaths(cwd);
+  const settings = { ...DEFAULTS };
+  for (const scope of trusted ? [global, project] : [global]) {
+    applySettings(settings, readSettingsFile(scope.legacy), true);
+    applySettings(settings, readSettingsFile(scope.config), false);
+  }
+  if (preview) settings.layout = preview;
+  return settings;
+}
+
+type PluginSettings = Omit<PowerlineSettings, 'quietStartup'>;
+
+export function writePowerlineSetting<K extends keyof PluginSettings>(
+  cwd: string,
+  key: K,
+  value: PluginSettings[K],
+  trusted = true,
+): void {
+  writePowerlineSettings(cwd, { [key]: value }, trusted);
+}
+
+export function writePowerlineSettings(
+  cwd: string,
+  patch: Partial<PluginSettings>,
+  trusted = true,
+): void {
+  if (!trusted) throw new Error('Powerline settings require a trusted project.');
+  const path = powerlinePaths(cwd).project.config;
+  const local = readSettingsFile(path, true);
+  for (const key of [...SWITCHES, 'breadcrumb', 'layout'] as const) {
+    if (Object.hasOwn(patch, key)) local[key] = patch[key];
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(local, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    renameSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }

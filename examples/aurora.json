@@ -1,0 +1,96 @@
+{
+  "layout": {
+    "top": {
+      "left": [
+        {
+          "name": "model",
+          "icon": "",
+          "fg": "#15172b",
+          "bg": "#bc9aff",
+          "bold": true,
+          "padding": 1
+        },
+        {
+          "name": "folder",
+          "icon": "",
+          "fg": "#15172b",
+          "bg": "#88baff",
+          "padding": 1
+        },
+        {
+          "name": "branch",
+          "icon": "",
+          "fg": "#15172b",
+          "bg": "#78e4cc",
+          "padding": 1
+        }
+      ],
+      "right": [
+        {
+          "name": "thinking",
+          "icon": "",
+          "fg": "#15172b",
+          "bg": "#f498ba",
+          "bold": true,
+          "padding": 1
+        }
+      ]
+    },
+    "bottom": {
+      "left": [
+        {
+          "name": "mode",
+          "fg": "#15172b",
+          "bg": "#78e4cc",
+          "bold": true,
+          "padding": 1
+        }
+      ],
+      "right": [
+        {
+          "name": "context",
+          "fg": "#dae2ff",
+          "bg": "#383f65",
+          "padding": 1
+        },
+        {
+          "name": "cost",
+          "fg": "#15172b",
+          "bg": "#88baff",
+          "padding": 1
+        }
+      ]
+    },
+    "footer": {
+      "left": [
+        {
+          "name": "input",
+          "fg": "#88baff"
+        },
+        {
+          "name": "output",
+          "fg": "#bc9aff"
+        },
+        {
+          "name": "cacheRead",
+          "fg": "#99a7cc"
+        }
+      ],
+      "right": [
+        {
+          "name": "mcp",
+          "fg": "#78e4cc"
+        }
+      ]
+    },
+    "sep": {
+      "left": "",
+      "right": ""
+    },
+    "componentSep": "  ",
+    "fill": "─",
+    "borderColor": "#51587c",
+    "prompt": "❯",
+    "promptColor": "#78e4cc"
+  }
+}

@@ -14,6 +14,7 @@ import {
   type ThemeColor,
 } from '@earendil-works/pi-coding-agent';
 import { getBreadcrumbData, renderBreadcrumbInfo } from './breadcrumb.ts';
+import { renderRow, editorGlyph, type LayoutConfig } from './layout.ts';
 import { readPowerlineSettings } from './settings.ts';
 
 /** Pure transform: add > prompt prefix and borders to rendered editor lines. */
@@ -23,6 +24,7 @@ function renderPromptPrefix(
   borderChar: string,
   prefixChar: string,
   indentChar: string,
+  bottomBorder?: string,
 ): string[] {
   // Pi 1.6+ 的 render() 结果是只读缓存数组：返回副本，避免调用方原地修改。
   if (lines.length < 3) return [...lines];
@@ -52,7 +54,7 @@ function renderPromptPrefix(
     result.push(prefixChar + ' ' + ' '.repeat(width - 2));
   }
 
-  result.push(borderChar.repeat(width));
+  result.push(bottomBorder ?? borderChar.repeat(width));
 
   for (let i = bottomIdx + 1; i < lines.length; i++) {
     result.push(lines[i] ?? '');
@@ -65,6 +67,7 @@ function renderPromptPrefix(
 let liveCtx: ExtensionContext | null = null;
 let liveEditorTui: any = null;
 let breadcrumbMode: string = 'inner';
+let layout: LayoutConfig | undefined;
 
 let currentTheme: Theme | null = null;
 
@@ -85,7 +88,12 @@ export class PromptPrefixEditor extends CustomEditor {
     indent: 'border',
   };
 
-  constructor(tui: any, theme: EditorTheme, keybindings: any) {
+  constructor(
+    tui: any,
+    theme: EditorTheme,
+    keybindings: any,
+    private readonly getValues: () => Record<string, string> = () => ({}),
+  ) {
     super(tui, theme, keybindings);
     this.tuiRef = tui;
   }
@@ -120,16 +128,27 @@ export class PromptPrefixEditor extends CustomEditor {
         }
       : PromptPrefixEditor.colorTokens;
 
+    const border = editorGlyph(layout?.fill, isBash ? undefined : layout?.borderColor, '─', (t) =>
+      color(tokens.border, t),
+    );
+    const prompt = editorGlyph(layout?.prompt, isBash ? undefined : layout?.promptColor, '❯', (t) =>
+      color(tokens.prefix, t),
+    );
+    const values: Record<string, string> =
+      layout?.top || layout?.bottom
+        ? { ...this.getValues(), mode: isBash ? 'BASH' : 'INSERT' }
+        : {};
     const result = renderPromptPrefix(
       lines,
       renderWidth,
-      color(tokens.border, '─'),
-      color(tokens.prefix, '❯'),
+      border,
+      prompt,
       tokens.indent ? color(tokens.indent, ' ') : ' ',
+      layout?.bottom ? renderRow('bottom', renderWidth, layout, values, border) : undefined,
     );
 
-    // Embed widget info (model + folder) into the top border when mode is "inner"
-    if (breadcrumbMode === 'inner') {
+    if (layout?.top) result[0] = renderRow('top', renderWidth, layout, values, border);
+    if (!layout?.top && breadcrumbMode === 'inner') {
       const ctx = liveCtx;
       if (ctx && theme) {
         const data = getBreadcrumbData(ctx);
@@ -151,9 +170,14 @@ export class PromptPrefixEditor extends CustomEditor {
         }
 
         if (paddingLen >= 0) {
-          const borderColored = color(tokens.border, '─');
           result[0] =
-            borderColored + ' ' + displayInfo + ' ' + color(tokens.border, '─'.repeat(paddingLen));
+            border +
+            ' ' +
+            displayInfo +
+            ' ' +
+            (layout?.fill || layout?.borderColor
+              ? border.repeat(paddingLen)
+              : color(tokens.border, '─'.repeat(paddingLen)));
         }
       }
     }
@@ -167,13 +191,19 @@ export function updateTheme(theme: Theme): void {
 }
 
 /** Register the custom editor extension. Controlled by powerline master switch + breadcrumb mode. */
-export function registerEditor(pi: ExtensionAPI) {
+export function registerEditor(pi: ExtensionAPI, getValues?: () => Record<string, string>) {
+  function refresh(ctx: ExtensionContext) {
+    const s = readPowerlineSettings(ctx.cwd, ctx.isProjectTrusted?.() ?? true);
+    layout = s.layout;
+    breadcrumbMode = s.breadcrumb;
+    return s;
+  }
   let editorEnabled = false;
 
   function createEditorFactory() {
     return (tui: any, theme: EditorTheme, keybindings: any) => {
       liveEditorTui = tui;
-      return new PromptPrefixEditor(tui, theme, keybindings);
+      return new PromptPrefixEditor(tui, theme, keybindings, getValues);
     };
   }
 
@@ -181,7 +211,7 @@ export function registerEditor(pi: ExtensionAPI) {
     editorEnabled = true;
     liveCtx = ctx;
     currentTheme = ctx.ui.theme;
-    breadcrumbMode = readPowerlineSettings(ctx.cwd).breadcrumb;
+    refresh(ctx);
     ctx.ui.setEditorComponent(createEditorFactory());
   }
 
@@ -193,7 +223,7 @@ export function registerEditor(pi: ExtensionAPI) {
 
   // enable on session start if powerline master switch is on
   pi.on('session_start', (_event, ctx) => {
-    if (readPowerlineSettings(ctx.cwd).powerline) {
+    if (refresh(ctx).powerline) {
       enable(ctx);
     }
   });
@@ -201,15 +231,14 @@ export function registerEditor(pi: ExtensionAPI) {
   // keep widget info in sync when model/cwd changes
   pi.on('model_select', (_event, ctx) => {
     liveCtx = ctx;
-    breadcrumbMode = readPowerlineSettings(ctx.cwd).breadcrumb;
+    refresh(ctx);
     liveEditorTui?.requestRender();
   });
 
   // re-evaluate on /powerline command (settings changed)
   pi.events.on('powerline_settings_changed', (ctx) => {
     const c = ctx as ExtensionContext;
-    const s = readPowerlineSettings(c.cwd);
-    breadcrumbMode = s.breadcrumb;
+    const s = refresh(c);
     liveCtx = c;
     if (s.powerline && !editorEnabled) {
       enable(c);

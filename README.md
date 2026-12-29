@@ -1,12 +1,14 @@
 # pi-powerline
 
-Powerline-style UI extensions for [pi](https://github.com/earendil-works/pi): custom editor, breadcrumb, footer, and header.
+Put your Git branch above the prompt, context usage below it and token counts in the footer. Mix 17 components across six positions in the [Pi coding agent](https://github.com/earendil-works/pi).
 
-Requires pi 0.84.0 or newer and Node.js 22.19.0 or newer.
+![Four layouts for Pi’s editor and footer, with their preview commands](./assets/themes.gif)
 
-Highly inspired by [pi-powerline-footer](https://github.com/nicobailon/pi-powerline-footer).
+[Layout gallery](#layout-gallery) · [Configuration](#settings) · [Pi packages](https://pi.dev/packages/pi-powerline) · [npm](https://www.npmjs.com/package/pi-powerline)
 
-![screenshot](https://raw.githubusercontent.com/jwu/pi-powerline/refs/heads/main/assets/pi-powerline.png)
+Requires Pi 1.6.0 or newer and Node.js 22.19.0 or newer.
+
+Inspired by [pi-powerline-footer](https://github.com/nicobailon/pi-powerline-footer) and the section layouts of [lualine.nvim](https://github.com/nvim-lualine/lualine.nvim). The original look is still the default.
 
 ## Install
 
@@ -14,17 +16,54 @@ Highly inspired by [pi-powerline-footer](https://github.com/nicobailon/pi-powerl
 pi install npm:pi-powerline
 ```
 
+Already installed? Run `pi update npm:pi-powerline`, then `/reload` inside Pi. With no configuration you get the original layout.
+
+![Default Pi Powerline layout](./assets/pi-powerline.png)
+
+## Layout gallery
+
+Try `/powerline preview:aurora` in a running session. Substitute `paper`, `ember` or `lagoon` to compare styles. Use `/powerline preview:off` to restore your layout. Previews end on session start or reload and leave your files untouched.
+
+To keep a layout, copy one example into `.pi/extensions/pi-powerline.json` and run `/reload`. If the file already exists, replace just its `layout` field. The previews use sample session data at 80 columns. Your terminal supplies the background and editor text colors.
+
+### Aurora · [Copy JSON](./examples/aurora.json)
+
+Keep the model, folder and branch together. The lower border shows the editor mode, context usage and cost.
+
+![Aurora with violet, blue and mint arrow segments](./assets/aurora.png)
+
+### Paper · [Copy JSON](./examples/paper.json)
+
+A borderless layout for light terminals. Plain text and slash separators work without a Nerd Font.
+
+![Paper with a plain prompt and compact usage counters on a light background](./assets/paper.png)
+
+### Ember · [Copy JSON](./examples/ember.json)
+
+Rounded segments frame the prompt. A ten-cell bar tracks how much of the context window is in use.
+
+![Ember with rounded amber and coral segments and a context bar](./assets/ember.png)
+
+### Lagoon · [Copy JSON](./examples/lagoon.json)
+
+Move the full working directory and branch below the prompt, with model and token counts in the footer.
+
+![Lagoon with a lambda prompt and an angled teal footer](./assets/lagoon.png)
+
+Aurora, Ember and Lagoon use Nerd Font glyphs. To regenerate the previews from a checkout, install Bun, uv and Fira Mono Nerd Font Mono, then run `uv run scripts/gallery.py`. Set `GALLERY_FONTS` to the font directory if it differs from `~/Library/Fonts`.
+
 ## Settings
 
-Settings are read from both global and project files. Project settings override global settings.
+No configuration is required. Edit either file and run `/reload`. Use `/powerline info` to see resolved paths and settings.
 
 | Location | Scope |
 |----------|-------|
-| `~/.pi/agent/settings.json` | Global |
-| `.pi/settings.json` | Current project |
+| `~/.pi/agent/extensions/pi-powerline.json` | Global, follows `PI_CODING_AGENT_DIR` |
+| `.pi/extensions/pi-powerline.json` | Trusted project, overrides global values |
+
+The original switches still work in Pi's `settings.json`. Within each scope, the dedicated file wins. Project settings override global settings, including individual sides of a row. Arrays replace inherited arrays. Commands that save settings write only the changed keys to the project's dedicated file.
 
 ```json
-// .pi/settings.json
 {
   "powerline": true,
   "breadcrumb": "inner",
@@ -43,6 +82,53 @@ Settings are read from both global and project files. Project settings override 
 | `footer-mcp` | `true` / `false` | `true` | Fuse the pi-mcp status into the footer stats line |
 | `header` | `true` / `false` | `true` | Enable custom gradient-logo header |
 | `header-info` | `true` / `false` | `true` | Show header diagnostic info on startup/reload |
+
+### Build your own layout
+
+```text
+top.left     ────────────────────────────    top.right
+❯ Your prompt
+bottom.left  ──────────────────────────── bottom.right
+footer.left                               footer.right
+```
+
+Each side is an array in reading order. Add only the rows you want to replace. This example adds a lower border with a mode badge and context meter, keeping the original breadcrumb and footer.
+
+```json
+{
+  "layout": {
+    "bottom": {
+      "left": [
+        { "name": "mode", "bg": "#76e4ca", "fg": "#162031", "bold": true, "padding": 1 },
+        "branch"
+      ],
+      "right": ["bar", "context"]
+    },
+    "sep": { "left": " ", "right": " " },
+    "componentSep": " · ",
+    "borderColor": "#526680",
+    "prompt": "❯",
+    "promptColor": "#76e4ca"
+  }
+}
+```
+
+| Components | What they show |
+|---|---|
+| `model`, `provider`, `thinking` | Model name, provider and reasoning level |
+| `mode`, `session` | INSERT or BASH, and the session name if set |
+| `folder`, `cwd`, `branch` | Directory name, full path and Git branch |
+| `context`, `bar` | Context percentage and window size, or a ten-cell meter |
+| `input`, `output`, `cost` | Session token counts and cost, including streaming usage |
+| `cacheRead`, `cacheWrite`, `cacheHit` | Cache token counts and the latest hit rate |
+| `mcp` | Published or detected server count |
+
+Use a name like `"model"`, a styled object like `{ "name": "model", "icon": "✦", "fg": "#bc9aff" }`, or a fixed label like `{ "text": "PI" }`. Empty values disappear along with their separators. Pi provides branch and MCP data through the custom footer, so keep `footer` enabled for these components.
+
+- **Colors and spacing** — Set `fg` and `bg` to six-digit hex colors. Use `bold` and `padding` (0–16 spaces on each side) for emphasis.
+- **Separators** — `sep` joins different background colors and caps the inner edge of colored groups. `componentSep` joins matching backgrounds and defaults to `sep` or a space. Both accept a string or a pair of `left` and `right` strings. A component's own `sep` overrides its edge facing the center. Use `""` to omit it.
+- **Editor** — `fill` and `prompt` each take one terminal cell. A space hides the border. `borderColor` and `promptColor` follow the Pi theme when unset. Bash mode uses Pi's bash colors.
+- **Rows** — A custom `top` replaces the embedded breadcrumb. The separate `breadcrumb:top` widget remains independent. Use `[]` to clear a side. A custom `footer` replaces the stats line, leaving other extensions' status messages intact.
 
 ### Nerd Font icons
 
@@ -94,7 +180,7 @@ statuses (such as `filechanges`) always stay on that line.
 - `Prompts` — loaded prompt commands
 - `Extensions` — loaded extension packages or paths
 
-It is only rendered for `startup` and `reload`, never for new sessions. It also requires Pi's `quietStartup` setting to be `true`:
+It appears on startup and reload when Pi's `quietStartup` is `true`. Set that key in Pi's `settings.json` and keep `header-info` in the plugin file or use this legacy configuration in `settings.json`.
 
 ```json
 {
@@ -108,7 +194,8 @@ It is only rendered for `startup` and `reload`, never for new sessions. It also 
 | Command | Effect |
 |---------|--------|
 | `/powerline` | Toggle all extensions on/off |
-| `/powerline info` | Show current settings |
+| `/powerline info` | Show effective settings and file paths |
+| `/powerline preview:aurora\|paper\|ember\|lagoon\|off` | Preview a gallery layout or restore your settings |
 | `/powerline breadcrumb:top\|inner\|hide` | Set breadcrumb mode |
 | `/powerline footer:on\|off` | Toggle footer |
 | `/powerline footer-mcp:on\|off` | Toggle MCP status on the stats line |

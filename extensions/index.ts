@@ -4,7 +4,13 @@ import { registerEditor } from './editor.ts';
 import { registerFooter } from './footer.ts';
 import { registerHeader } from './header.ts';
 import { registerWidget } from './widget.ts';
-import { readPowerlineSettings, writePowerlineSetting } from './settings.ts';
+import {
+  previews,
+  previewLayout,
+  powerlinePaths,
+  readPowerlineSettings,
+  writePowerlineSettings,
+} from './settings.ts';
 
 export default function (pi: ExtensionAPI) {
   // flags
@@ -44,9 +50,10 @@ export default function (pi: ExtensionAPI) {
     default: false,
   });
 
+  pi.on('session_start', () => previewLayout('off'));
   // register all sub-extensions
-  registerEditor(pi);
-  registerFooter(pi);
+  const getValues = registerFooter(pi);
+  registerEditor(pi, getValues);
   registerHeader(pi);
   registerWidget(pi);
 
@@ -55,6 +62,12 @@ export default function (pi: ExtensionAPI) {
     description: 'Configure powerline: breadcrumb, footer, header',
     getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => {
       const items: AutocompleteItem[] = [
+        ...previews.map((name) => ({
+          value: 'preview:' + name,
+          label: 'preview:' + name,
+          description:
+            name === 'off' ? 'Restore configured layout' : 'Try this layout without saving',
+        })),
         {
           value: 'info',
           label: 'info',
@@ -122,21 +135,34 @@ export default function (pi: ExtensionAPI) {
     handler: async (args, ctx) => {
       const arg = args?.trim().toLowerCase();
 
+      const trusted = ctx.isProjectTrusted?.() ?? true;
+      const save = (patch: Parameters<typeof writePowerlineSettings>[1], message: string) => {
+        try {
+          writePowerlineSettings(ctx.cwd, patch, trusted);
+        } catch (error) {
+          ctx.ui.notify(`Cannot save powerline settings: ${String(error)}`, 'warning');
+          return;
+        }
+        pi.events.emit('powerline_settings_changed', ctx);
+        ctx.ui.notify(message, 'info');
+      };
+
       // no args: toggle master switch
       if (!arg) {
-        const { powerline } = readPowerlineSettings(ctx.cwd);
-        const next = !powerline;
-        writePowerlineSetting(ctx.cwd, 'powerline', next);
-        pi.events.emit('powerline_settings_changed', ctx);
-        ctx.ui.notify(`powerline → ${next ? 'on' : 'off'}`, 'info');
+        const next = !readPowerlineSettings(ctx.cwd, trusted).powerline;
+        save({ powerline: next }, `powerline → ${next ? 'on' : 'off'}`);
         return;
       }
 
       // show status
       if (arg === 'info') {
-        const settings = readPowerlineSettings(ctx.cwd);
+        const settings = readPowerlineSettings(ctx.cwd, trusted);
+        const { global, project } = powerlinePaths(ctx.cwd);
         const { powerline, breadcrumb, footer, header } = settings;
         const lines = [
+          `global: ${global.config}`,
+          `project: ${project.config}${trusted ? '' : ' (ignored, untrusted)'}`,
+          `layout: ${settings.layout ? JSON.stringify(settings.layout) : 'default'}`,
           `powerline: ${powerline ? 'on' : 'off'}`,
           `breadcrumb: ${breadcrumb}`,
           `footer: ${footer ? 'on' : 'off'}`,
@@ -161,14 +187,32 @@ export default function (pi: ExtensionAPI) {
       const ns = arg.slice(0, colonIdx);
       const val = arg.slice(colonIdx + 1);
 
+      if (ns === 'preview') {
+        try {
+          previewLayout(val);
+        } catch (error) {
+          ctx.ui.notify(
+            `Cannot preview layout: ${String(error)}. Choose ${previews.join(', ')}.`,
+            'warning',
+          );
+          return;
+        }
+        pi.events.emit('powerline_settings_changed', ctx);
+        ctx.ui.notify(
+          val === 'off'
+            ? 'Configured layout restored'
+            : `Previewing ${val}. Restore with /powerline preview:off`,
+          'info',
+        );
+        return;
+      }
+
       if (ns === 'breadcrumb') {
-        if (!['hide', 'top', 'inner'].includes(val)) {
+        if (val !== 'hide' && val !== 'top' && val !== 'inner') {
           ctx.ui.notify('breadcrumb must be: hide, top, or inner', 'warning');
           return;
         }
-        writePowerlineSetting(ctx.cwd, 'breadcrumb', val);
-        pi.events.emit('powerline_settings_changed', ctx);
-        ctx.ui.notify(`breadcrumb → ${val}`, 'info');
+        save({ breadcrumb: val }, `breadcrumb → ${val}`);
         return;
       }
 
@@ -177,9 +221,7 @@ export default function (pi: ExtensionAPI) {
           ctx.ui.notify(`${ns} must be: on or off`, 'warning');
           return;
         }
-        writePowerlineSetting(ctx.cwd, ns, val === 'on');
-        pi.events.emit('powerline_settings_changed', ctx);
-        ctx.ui.notify(`${ns} → ${val}`, 'info');
+        save({ [ns]: val === 'on' }, `${ns} → ${val}`);
         return;
       }
 

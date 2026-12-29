@@ -1,0 +1,74 @@
+{
+  "layout": {
+    "top": { "left": [], "right": [] },
+    "bottom": {
+      "left": [
+        {
+          "name": "cwd",
+          "icon": "",
+          "fg": "#77e6db"
+        },
+        {
+          "name": "branch",
+          "icon": "",
+          "fg": "#b0e495",
+          "sep": " "
+        }
+      ],
+      "right": [
+        {
+          "name": "mcp",
+          "fg": "#78ccea",
+          "sep": " "
+        }
+      ]
+    },
+    "footer": {
+      "left": [
+        {
+          "name": "model",
+          "icon": "",
+          "fg": "#09232f",
+          "bg": "#6de0d9",
+          "bold": true,
+          "padding": 1
+        },
+        {
+          "name": "thinking",
+          "fg": "#cefcfe",
+          "bg": "#19576b",
+          "padding": 1
+        }
+      ],
+      "right": [
+        {
+          "name": "input",
+          "fg": "#c1f1ff",
+          "bg": "#19576b",
+          "padding": 1
+        },
+        {
+          "name": "output",
+          "fg": "#c1f1ff",
+          "bg": "#19576b",
+          "padding": 1
+        },
+        {
+          "name": "context",
+          "fg": "#09232f",
+          "bg": "#9eddff",
+          "padding": 1
+        }
+      ]
+    },
+    "sep": {
+      "left": "",
+      "right": ""
+    },
+    "componentSep": " │ ",
+    "fill": "─",
+    "borderColor": "#366375",
+    "prompt": "λ",
+    "promptColor": "#9effcb"
+  }
+}
