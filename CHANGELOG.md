@@ -1,3 +1,10 @@
+## [0.12.4](https://github.com/jwu/pi-powerline/compare/v0.12.3...v0.12.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* **footer:** preserve context and cache hit rate while waiting for stream usage ([8e6fc0a](https://github.com/jwu/pi-powerline/commit/8e6fc0ad43f6c6ef2e38b716d79730f61ffaf6a5)), closes [#9](https://github.com/jwu/pi-powerline/issues/9)
+
 ## [0.12.3](https://github.com/jwu/pi-powerline/compare/v0.12.2...v0.12.3) (2026-12-29)
 
 
