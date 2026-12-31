@@ -75,7 +75,7 @@ function setup() {
     state,
     ctx,
     emit,
-    values,
+    values: () => values() as Record<string, string>,
     render: (width = 160) => footer.render(width)[0],
     dispose: () => footer.dispose(),
   };
@@ -104,14 +104,14 @@ test('narrow stats never turn a clipped cost or token count into a different num
 test('requesting only folder and model skips usage scans and still tracks live totals', (t) => {
   const { state, values, emit, dispose } = setup();
   t.after(dispose);
-  const data = values() as Record<string, string>;
+  const data = values();
   assert.equal(data.folder, 'tests');
   assert.equal(state.scans, 0);
   assert.equal(state.estimates, 0);
   emit('message_update', { message: assistant(42) });
-  assert.equal((values() as Record<string, string>).input, '↑42');
+  assert.equal(values().input, '↑42');
   emit('message_update', { message: assistant(77) });
-  assert.equal((values() as Record<string, string>).input, '↑77');
+  assert.equal(values().input, '↑77');
   assert.equal(state.scans, 1);
 });
 
@@ -162,6 +162,52 @@ test('native totals include all billed entries while CH uses only the last assis
     { type: 'compaction' },
   ];
   assert.match(render(), /\?\/1\.0k ↑28 ↓14 R10 W7 CH50\.0% \$0\.070/);
+});
+
+test('streaming keeps context and cache hit rate until their respective usage arrives', (t) => {
+  const { state, emit, values, render, dispose } = setup();
+  t.after(dispose);
+  state.tokens = 227;
+  state.entries = [{ type: 'message', message: assistant(3, 4) }];
+  const update = (input: number, output: number) => {
+    const message = {
+      role: 'assistant',
+      usage: { input, output, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } },
+    };
+    emit('message_update', { message });
+    return message;
+  };
+  update(0, 0);
+  assert.match(render(), /22\.7%.*↑3 ↓2 R4 W1 CH50\.0% \$0\.010/);
+  assert.equal(values().context, '22.7%/1.0k');
+  assert.equal(values().cacheHit, 'CH50.0%');
+  update(0, 10);
+  assert.match(render(), /1\.0%.*↑3 ↓12 R4 W1 CH50\.0%/);
+  const message = update(240, 10);
+  assert.match(render(), /25\.0%.*↑243 ↓12 R4 W1 CH0\.0%/);
+  assert.equal(values().cacheHit, 'CH0.0%');
+  emit('message_end', { message });
+  state.entries.push({ type: 'message', message });
+  state.tokens = 250;
+  assert.match(render(), /25\.0%.*↑243 ↓12 R4 W1 CH0\.0%/);
+});
+
+test('empty streaming usage distinguishes unknown context after compaction from zero', (t) => {
+  const { state, emit, render, values, dispose } = setup();
+  t.after(dispose);
+  state.tokens = null;
+  emit('message_update', {
+    message: {
+      role: 'assistant',
+      usage: { ...usage(0), output: 0, cacheWrite: 0, cost: { total: 0 } },
+    },
+  });
+  assert.match(render(), /^\?\/1\.0k/);
+  assert.equal(values().bar, '');
+  assert.equal(values().cacheHit, '');
+  state.leaf = 'b';
+  state.tokens = 0;
+  assert.match(render(), /^0\.0%\/1\.0k/);
 });
 
 test('streaming replaces partial usage across tool turns and clears on persistence or reload', (t) => {

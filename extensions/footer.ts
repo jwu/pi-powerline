@@ -102,7 +102,8 @@ function getUsageTokenTotal(usage: SessionAssistantUsage): number {
   );
 }
 
-function getCacheHitRate(usage: SessionAssistantUsage): number | undefined {
+function getCacheHitRate(usage: SessionAssistantUsage | undefined): number | undefined {
+  if (!usage) return undefined;
   const promptTokens = usage.input + usage.cacheRead + usage.cacheWrite;
   return promptTokens > 0 ? (usage.cacheRead / promptTokens) * 100 : undefined;
 }
@@ -356,15 +357,17 @@ function readMetrics(
   const { totals, latest, context } = readUsage();
   // Streaming updates replace the previous partial usage and never mutate cached totals.
   const live = usage.live;
-  const latestUsage = live ?? latest;
+  // Some providers stream output counts before reporting any prompt usage.
+  const latestCacheHitRate = getCacheHitRate(live) ?? getCacheHitRate(latest);
   const totalInput = totals.input + (live?.input ?? 0);
   const totalOutput = totals.output + (live?.output ?? 0);
   const totalCacheRead = totals.cacheRead + (live?.cacheRead ?? 0);
   const totalCacheWrite = totals.cacheWrite + (live?.cacheWrite ?? 0);
   const totalCost = totals.cost + (live?.cost.total ?? 0);
 
-  // Explicit null tokens mean context is unknown after compaction.
-  const contextTokens = live ? getUsageTokenTotal(live) : (context?.tokens ?? null);
+  // Ignore the initial all-zero placeholder and preserve unknown context after compaction.
+  const liveTokens = live ? getUsageTokenTotal(live) : 0;
+  const contextTokens = liveTokens > 0 ? liveTokens : (context?.tokens ?? null);
   const contextWindow = context?.contextWindow ?? ctx.model?.contextWindow ?? 0;
   const contextPercent =
     contextTokens !== null && contextWindow > 0
@@ -384,7 +387,7 @@ function readMetrics(
     totalCacheRead,
     totalCacheWrite,
     totalCost,
-    latestUsage,
+    latestCacheHitRate,
     contextPercentNum,
     contextPercentDisplay,
     contextPercent,
@@ -454,8 +457,7 @@ function createValues(ctx: ExtensionContext, pi: ExtensionAPI, usage: FooterUsag
       return n ? 'W' + formatTokens(n) : '';
     },
     get cacheHit() {
-      const latest = metrics().latestUsage;
-      const hit = latest && getCacheHitRate(latest);
+      const hit = metrics().latestCacheHitRate;
       return hit === undefined ? '' : 'CH' + hit.toFixed(1) + '%';
     },
     get cost() {
@@ -537,7 +539,7 @@ export function createFooterRenderer(
         totalCacheRead,
         totalCacheWrite,
         totalCost,
-        latestUsage,
+        latestCacheHitRate,
         contextPercentNum,
         contextPercentDisplay,
       } = readMetrics(ctx, readUsage, usage);
@@ -565,7 +567,6 @@ export function createFooterRenderer(
       if (totalOutput) statsParts.push(`↓${formatTokens(totalOutput)}`);
       if (totalCacheRead) statsParts.push(`R${formatTokens(totalCacheRead)}`);
       if (totalCacheWrite) statsParts.push(`W${formatTokens(totalCacheWrite)}`);
-      const latestCacheHitRate = latestUsage ? getCacheHitRate(latestUsage) : undefined;
       if ((totalCacheRead > 0 || totalCacheWrite > 0) && latestCacheHitRate !== undefined) {
         statsParts.push(`CH${latestCacheHitRate.toFixed(1)}%`);
       }
