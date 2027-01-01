@@ -1,3 +1,10 @@
+## [0.12.5](https://github.com/jwu/pi-powerline/compare/v0.12.4...v0.12.5) (2027-01-01)
+
+
+### Bug Fixes
+
+* **footer:** keep cache hit rate and context colors stable during streaming ([b60fc86](https://github.com/jwu/pi-powerline/commit/b60fc86bbf08c548d40b3b40a87cdfecf01fff18))
+
 ## [0.12.4](https://github.com/jwu/pi-powerline/compare/v0.12.3...v0.12.4) (2026-12-31)
 
 
