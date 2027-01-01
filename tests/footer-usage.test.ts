@@ -11,7 +11,7 @@ function assistant(input: number, cacheRead = 0, stopReason = 'stop') {
   return { role: 'assistant', stopReason, usage: usage(input, cacheRead) };
 }
 
-function setup() {
+function setup(fg = (_: string, value: string) => value) {
   const state = {
     session: 's1',
     leaf: 'a',
@@ -50,7 +50,7 @@ function setup() {
         footer?.dispose();
         footer = factory(
           { requestRender() {} },
-          { fg: (_: string, value: string) => value },
+          { fg },
           {
             getGitBranch: () => null,
             getExtensionStatuses: () => new Map([['mcp', 'MCP 1/1']]),
@@ -182,14 +182,59 @@ test('streaming keeps context and cache hit rate until their respective usage ar
   assert.equal(values().context, '22.7%/1.0k');
   assert.equal(values().cacheHit, 'CH50.0%');
   update(0, 10);
-  assert.match(render(), /1\.0%.*↑3 ↓12 R4 W1 CH50\.0%/);
+  assert.match(render(), /22\.7%.*↑3 ↓12 R4 W1 CH50\.0%/);
   const message = update(240, 10);
-  assert.match(render(), /25\.0%.*↑243 ↓12 R4 W1 CH0\.0%/);
-  assert.equal(values().cacheHit, 'CH0.0%');
+  assert.match(render(), /25\.0%.*↑243 ↓12 R4 W1 CH50\.0%/);
+  assert.equal(values().cacheHit, 'CH50.0%');
   emit('message_end', { message });
   state.entries.push({ type: 'message', message });
   state.tokens = 250;
   assert.match(render(), /25\.0%.*↑243 ↓12 R4 W1 CH0\.0%/);
+});
+
+test('cache counts can arrive after the prompt count without a transient miss', (t) => {
+  const { state, emit, values, render, dispose } = setup();
+  t.after(dispose);
+  state.entries = [{ type: 'message', message: assistant(9, 990) }];
+  const partial = { ...usage(800), cacheWrite: 0, totalTokens: 802 };
+  emit('message_update', { message: { role: 'assistant', usage: partial } });
+  assert.match(render(), /CH99\.0%/);
+  assert.equal(values().cacheHit, 'CH99.0%');
+  emit('message_update', {
+    message: { role: 'assistant', usage: { ...partial, input: 80, cacheRead: 720 } },
+  });
+  assert.match(render(), /CH90\.0%/);
+  assert.equal(values().cacheHit, 'CH90.0%');
+  emit('message_update', { message: assistant(80, 0) });
+  assert.equal(values().cacheHit, 'CH0.0%');
+});
+
+test('threshold colors end before dim token, cache and cost stats at all widths', (t) => {
+  const colors: Record<string, number> = { dim: 90, warning: 33, error: 31 };
+  const { state, emit, render, dispose } = setup(
+    (name, text) => '\x1b[' + (colors[name] ?? 36) + 'm' + text + '\x1b[39m',
+  );
+  t.after(dispose);
+  state.entries = [{ type: 'message', message: assistant(9, 990) }];
+  for (const [tokens, expected] of [
+    [700, 90],
+    [756, 33],
+    [910, 31],
+    [650, 90],
+  ]) {
+    state.tokens = tokens;
+    emit('session_tree');
+    for (const width of [160, 49, 40, 160]) {
+      const line = render(width);
+      const colorAt = (part: string) =>
+        [...line.slice(0, line.indexOf(part)).matchAll(/\x1b\[(\d+)m/g)].at(-1)?.[1];
+      assert.equal(colorAt('%'), String(expected));
+      assert.ok(line.includes('↑'));
+      for (const part of ['↑', '↓', 'R990', 'CH99.0%', '$']) {
+        if (line.includes(part)) assert.equal(colorAt(part), '90', part + ' at ' + width);
+      }
+    }
+  }
 });
 
 test('empty streaming usage distinguishes unknown context after compaction from zero', (t) => {

@@ -124,6 +124,8 @@ Each side is an array in reading order. Add only the rows you want to replace. T
 | `cacheRead`, `cacheWrite`, `cacheHit` | Cache token counts and the latest hit rate |
 | `mcp` | Published or detected server count |
 
+`R` and `W` count tokens across the session. `CH` shows the percentage of prompt tokens read from cache for the latest assistant message. While a response streams, the previous rate stays visible until cache reads or writes arrive or the message finishes. A completed prompt with no cache hits shows `0.0%` when the session has cache activity.
+
 Use a name like `"model"`, a styled object like `{ "name": "model", "icon": "✦", "fg": "#bc9aff" }`, or a fixed label like `{ "text": "PI" }`. Empty values disappear along with their separators. Pi provides branch and MCP data through the custom footer, so keep `footer` enabled for these components.
 
 - **Colors and spacing** — Set `fg` and `bg` to six-digit hex colors. Use `bold` and `padding` (0–16 spaces on each side) for emphasis.

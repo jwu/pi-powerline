@@ -357,16 +357,18 @@ function readMetrics(
   const { totals, latest, context } = readUsage();
   // Streaming updates replace the previous partial usage and never mutate cached totals.
   const live = usage.live;
-  // Some providers stream output counts before reporting any prompt usage.
-  const latestCacheHitRate = getCacheHitRate(live) ?? getCacheHitRate(latest);
+  // A prompt count can precede the cache breakdown. Only a completed
+  // message or an explicit cache write can confirm a zero-hit turn.
+  const hasCacheUsage = live && (live.cacheRead > 0 || live.cacheWrite > 0);
+  const latestCacheHitRate = getCacheHitRate(hasCacheUsage ? live : latest);
   const totalInput = totals.input + (live?.input ?? 0);
   const totalOutput = totals.output + (live?.output ?? 0);
   const totalCacheRead = totals.cacheRead + (live?.cacheRead ?? 0);
   const totalCacheWrite = totals.cacheWrite + (live?.cacheWrite ?? 0);
   const totalCost = totals.cost + (live?.cost.total ?? 0);
 
-  // Ignore the initial all-zero placeholder and preserve unknown context after compaction.
-  const liveTokens = live ? getUsageTokenTotal(live) : 0;
+  // Output alone cannot describe the context or its warning threshold.
+  const liveTokens = live && (live.input > 0 || hasCacheUsage) ? getUsageTokenTotal(live) : 0;
   const contextTokens = liveTokens > 0 ? liveTokens : (context?.tokens ?? null);
   const contextWindow = context?.contextWindow ?? ctx.model?.contextWindow ?? 0;
   const contextPercent =
@@ -552,16 +554,18 @@ export function createFooterRenderer(
       // ── stats + model ──
       const statsParts: string[] = [];
 
-      // context % with threshold coloring (always first)
-      let contextPercentStr: string;
-      if (contextPercentNum > 90) {
-        contextPercentStr = theme.fg('error', contextPercentDisplay);
-      } else if (contextPercentNum > 70) {
-        contextPercentStr = theme.fg('warning', contextPercentDisplay);
-      } else {
-        contextPercentStr = contextPercentDisplay;
+      // Measure and clip plain text first. A nested theme.fg resets the
+      // foreground instead of restoring the surrounding dim color.
+      const contextColor =
+        contextPercentNum > 90 ? 'error' : contextPercentNum > 70 ? 'warning' : undefined;
+      function colorStats(text: string) {
+        if (!contextColor) return theme.fg('dim', text);
+        const end = contextPercentDisplay.length;
+        if (!text.startsWith(contextPercentDisplay) || text.length === end)
+          return theme.fg(contextColor, text);
+        return theme.fg(contextColor, contextPercentDisplay) + theme.fg('dim', text.slice(end));
       }
-      statsParts.push(contextPercentStr);
+      statsParts.push(contextPercentDisplay);
 
       if (totalInput) statsParts.push(`↑${formatTokens(totalInput)}`);
       if (totalOutput) statsParts.push(`↓${formatTokens(totalOutput)}`);
@@ -578,10 +582,8 @@ export function createFooterRenderer(
       }
 
       const statsLeft = statsParts.join(' ');
-      // Unstyled stats contain only ASCII and single-cell arrows. Avoid scanning a
-      // different token count on each frame. Theme output still needs ANSI-aware width.
-      const statsLeftWidth =
-        contextPercentStr === contextPercentDisplay ? statsLeft.length : visibleWidth(statsLeft);
+      // Plain stats contain only ASCII and single-cell arrows.
+      const statsLeftWidth = statsLeft.length;
       // ── right side: MCP status (optional) + think level ──
 
       let mcpStatus = '';
@@ -612,8 +614,6 @@ export function createFooterRenderer(
 
       const minPad = 2;
 
-      const dimLeft = theme.fg('dim', statsLeft);
-
       // ── stats line layout: git + stats (dim) + padding (dim) + right segments ──
       // When space runs out: trim stats first, then drop MCP, then drop the think level.
       const rightSide = pickRightSide(rightSegments, width - gitFullWidth - minPad);
@@ -625,20 +625,20 @@ export function createFooterRenderer(
         if (gitFullWidth + statsLeftWidth + minPad + rightWidth <= width) {
           const pad = width - gitFullWidth - statsLeftWidth - rightWidth;
           const dimPadding = pad > 0 ? theme.fg('dim', ' '.repeat(pad)) : '';
-          statsLine = gitFull + dimLeft + dimPadding + coloredRight;
+          statsLine = gitFull + colorStats(statsLeft) + dimPadding + coloredRight;
         } else {
           const availStats = width - gitFullWidth - minPad - rightWidth;
           const statsTrimmed = fitStats(statsParts, statsLeft, availStats);
           const statsTrimmedWidth = visibleWidth(statsTrimmed);
           const pad = width - gitFullWidth - statsTrimmedWidth - rightWidth;
           const dimPadding = pad > 0 ? theme.fg('dim', ' '.repeat(pad)) : '';
-          statsLine = gitFull + theme.fg('dim', statsTrimmed) + dimPadding + coloredRight;
+          statsLine = gitFull + colorStats(statsTrimmed) + dimPadding + coloredRight;
         }
       }
       if (!statsLine) {
         const availStats = width - minPad;
         const statsTrimmed = fitStats(statsParts, statsLeft, availStats);
-        statsLine = theme.fg('dim', statsTrimmed);
+        statsLine = colorStats(statsTrimmed);
       }
 
       return statsLine;
